@@ -1,0 +1,30 @@
+# Render Blueprint: one free web service, no database on Render (the database
+# lives on TiDB Cloud Starter, which is MySQL-compatible).
+#
+# New > Blueprint > pick this repo, then fill the two secret values it asks for
+# (DATABASE_URL and DEMO_LEADER_PASSWORD). Everything else is set here.
+services:
+  - type: web
+    name: velo
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    healthCheckPath: /api/health
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: pnpm db:migrate && pnpm seed && node dist/index.js
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      # From the TiDB Cloud connect dialog. Keep the ?ssl=... part.
+      - key: DATABASE_URL
+        sync: false
+      # Signs the login cookie. Render generates it once and keeps it.
+      - key: APP_SECRET
+        generateValue: true
+      # The password of the first "leader" login that pnpm seed creates.
+      - key: DEMO_LEADER_PASSWORD
+        sync: false

@@ -37,7 +37,9 @@ async function ensureFirstLogin(database: NonNullable<Awaited<ReturnType<typeof 
   // creates one and writes the password next to the app.
   const rows = await database.select({ count: sql<number>`count(*)` }).from(internalCredentials);
   if (Number(rows[0]?.count ?? 0) > 0) return;
-  const password = `Velo-${randomBytes(6).toString("base64url")}`;
+  // On a hosted instance nobody can read demo-login.txt, so allow a fixed
+  // password to come from the environment instead.
+  const password = process.env.DEMO_LEADER_PASSWORD?.trim() || `Velo-${randomBytes(6).toString("base64url")}`;
   await createInternalUser({ username: "leader", name: "Demo Leader", role: "leader", password });
   writeFileSync("demo-login.txt", `username: leader\npassword: ${password}\n\nDemo login created by "pnpm seed". There is no password-change screen yet.\n`);
   console.log(`First login created: username "leader", password "${password}" (also written to demo-login.txt).`);
