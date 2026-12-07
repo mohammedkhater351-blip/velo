@@ -12,6 +12,32 @@ import { getClientIp, getUserAgent } from "./_core/security";
 import { systemRouter } from "./_core/systemRouter";
 import { adminProcedure, leaderProcedure, protectedProcedure, publicProcedure, router, staffProcedure } from "./_core/trpc";
 
+const orderStatusValues = ["new", "confirmed", "preparing", "picking", "sorting", "waiting_customer", "shipped", "delivered", "done", "missing", "cancelled"] as const;
+const orderStatusEnum = z.enum(orderStatusValues);
+
+// What an order needs from whoever creates it. The client sends the lines it
+// wants; prices, the order number, subtotal and total are computed on the
+// server in operations.createOrder.
+const createOrderInput = z.object({
+  customerName: z.string().trim().min(1).max(255),
+  customerPhone: z.string().trim().min(3).max(40),
+  address: z.string().trim().min(1).max(2000),
+  city: z.string().trim().min(1).max(120),
+  orderType: z.enum(["b2c", "b2b"]).optional(),
+  paymentMethod: z.enum(["cod", "credit_card", "vodafone_cash", "instapay"]),
+  shippingFee: z.number().int().min(0).max(1_000_000).optional(),
+  items: z
+    .array(
+      z.object({
+        sku: z.string().trim().min(1).max(100),
+        quantity: z.number().int().min(1).max(100_000),
+        unitPrice: z.number().int().min(0).max(100_000_000),
+      }),
+    )
+    .min(1)
+    .max(100),
+});
+
 export const appRouter = router({
   system: systemRouter,
   auth: router({
@@ -115,6 +141,28 @@ export const appRouter = router({
     closeOrder: staffProcedure
       .input(z.object({ glId: z.number().int().positive(), orderId: z.number().int().positive() }))
       .mutation(({ input }) => operations.closeOrder(input)),
+    orders: staffProcedure
+      .input(
+        z
+          .object({
+            status: orderStatusEnum.optional(),
+            search: z.string().trim().max(120).optional(),
+            limit: z.number().int().min(1).max(500).optional(),
+          })
+          .optional(),
+      )
+      .query(({ input }) => operations.listOrders(input ?? {})),
+    order: staffProcedure
+      .input(z.object({ orderId: z.number().int().positive() }))
+      .query(({ input }) => operations.getOrder(input.orderId)),
+    // Same shape a future storefront can call: post a customer and lines, get
+    // the created order back.
+    createOrder: staffProcedure
+      .input(createOrderInput)
+      .mutation(({ ctx, input }) => operations.createOrder({ ...input, createdBy: ctx.user.id })),
+    setOrderStatus: staffProcedure
+      .input(z.object({ orderId: z.number().int().positive(), status: orderStatusEnum }))
+      .mutation(({ ctx, input }) => operations.setOrderStatus({ ...input, actorUserId: ctx.user.id })),
     enquiry: staffProcedure
       .input(z.object({ query: z.string().trim().min(1).max(120) }))
       .query(({ input }) => inbound.enquiry(input.query)),

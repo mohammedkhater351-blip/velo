@@ -1,5 +1,7 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, like, or, sql } from "drizzle-orm";
 import {
+  auditLogs,
+  counters,
   glBatches,
   glOrders,
   inventoryItems,
@@ -9,6 +11,7 @@ import {
   pickingScans,
   printEvents,
   stockLocations,
+  stockMovements,
   systemSettings,
 } from "../drizzle/schema";
 import { createAuditLog, getDb } from "./db";
@@ -262,6 +265,174 @@ export async function closeOrder(input: { glId: number; orderId: number }) {
   const remaining = await database.select().from(glOrders).where(and(eq(glOrders.glId, input.glId), inArray(glOrders.status, ["queued", "picking", "sorting", "waiting_customer"])));
   if (remaining.length === 0) await database.update(glBatches).set({ status: "completed" }).where(eq(glBatches.id, input.glId));
   return { status: state, missing } as const;
+}
+
+const ORDER_NUMBER_COUNTER = "order";
+
+export type OrderStatus = typeof orders.$inferSelect["status"];
+
+// The only moves an order may make. Anything else is refused, so a stray click
+// cannot drag an order backwards through the warehouse.
+const ORDER_STATUS_TRANSITIONS: Record<string, readonly OrderStatus[]> = {
+  new: ["confirmed", "cancelled"],
+  confirmed: ["cancelled"],
+  done: ["shipped"],
+  shipped: ["delivered"],
+};
+
+export function allowedNextStatuses(status: OrderStatus): OrderStatus[] {
+  return [...(ORDER_STATUS_TRANSITIONS[status] ?? [])];
+}
+
+// Gap-free document numbers: the counter row is locked in the same transaction
+// that inserts the document, so two simultaneous creates get different numbers.
+async function nextOrderNumber(tx: any) {
+  await tx
+    .insert(counters)
+    .values({ name: ORDER_NUMBER_COUNTER, value: 0 })
+    .onDuplicateKeyUpdate({ set: { name: ORDER_NUMBER_COUNTER } });
+  const rows = await tx.select().from(counters).where(eq(counters.name, ORDER_NUMBER_COUNTER)).limit(1).for("update");
+  const next = Number(rows[0]?.value ?? 0) + 1;
+  await tx.update(counters).set({ value: next }).where(eq(counters.name, ORDER_NUMBER_COUNTER));
+  return `VO-${String(next).padStart(6, "0")}`;
+}
+
+export type CreateOrderInput = {
+  customerName: string;
+  customerPhone: string;
+  address: string;
+  city: string;
+  orderType?: "b2c" | "b2b";
+  paymentMethod: "cod" | "credit_card" | "vodafone_cash" | "instapay";
+  shippingFee?: number;
+  items: { sku: string; quantity: number; unitPrice: number }[];
+  createdBy?: number | null;
+};
+
+// Creates an order and its lines in one transaction. Order number, subtotal and
+// total are computed here, never taken from the caller. It takes a plain object
+// and returns a plain result so a future storefront can call this same function
+// instead of re-implementing the rules.
+export async function createOrder(input: CreateOrderInput) {
+  const database = await getDb();
+  if (!database) throw new Error("Database is not available");
+  const customerName = input.customerName.trim();
+  const customerPhone = input.customerPhone.trim();
+  const address = input.address.trim();
+  const city = input.city.trim();
+  if (!customerName) throw new Error("Customer name is required");
+  if (!customerPhone) throw new Error("Customer phone is required");
+  if (!address) throw new Error("Address is required");
+  if (!city) throw new Error("City is required");
+  if (!input.items.length) throw new Error("An order needs at least one item");
+  if (input.items.length > 100) throw new Error("An order can hold at most 100 lines");
+  const shippingFee = Math.trunc(input.shippingFee ?? 0);
+  if (!Number.isInteger(shippingFee) || shippingFee < 0) throw new Error("Shipping fee must be zero or more");
+
+  return database.transaction(async tx => {
+    const lines: { sku: string; productName: string; quantity: number; unitPrice: number; lineTotal: number }[] = [];
+    const seen = new Set<string>();
+    for (const raw of input.items) {
+      const sku = raw.sku.trim();
+      if (!sku) throw new Error("Every line needs a SKU");
+      if (seen.has(sku)) throw new Error(`SKU ${sku} is listed twice; put it on one line`);
+      seen.add(sku);
+      const quantity = Math.trunc(raw.quantity);
+      if (!Number.isInteger(quantity) || quantity < 1) throw new Error(`Quantity for ${sku} must be a whole number of at least 1`);
+      const unitPrice = Math.trunc(raw.unitPrice);
+      if (!Number.isInteger(unitPrice) || unitPrice < 0) throw new Error(`Unit price for ${sku} must be zero or more`);
+      const found = await tx.select().from(inventoryItems).where(eq(inventoryItems.sku, sku)).limit(1);
+      if (!found[0]) throw new Error(`SKU ${sku} is not in inventory`);
+      lines.push({ sku, productName: found[0].productName, quantity, unitPrice, lineTotal: quantity * unitPrice });
+    }
+    const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+    const total = subtotal + shippingFee;
+    const orderNumber = await nextOrderNumber(tx);
+    const [inserted] = await tx.insert(orders).values({
+      orderNumber,
+      customerName,
+      customerPhone,
+      address,
+      city,
+      orderType: input.orderType ?? "b2c",
+      subtotal,
+      shippingFee,
+      total,
+      paymentMethod: input.paymentMethod,
+      status: "new",
+    });
+    const orderId = Number(inserted.insertId);
+    await tx.insert(orderItems).values(lines.map(line => ({ orderId, ...line })));
+    await tx.insert(auditLogs).values({
+      actorUserId: input.createdBy ?? null,
+      action: "order.create",
+      entityType: "order",
+      entityId: orderNumber,
+      outcome: "success",
+      details: JSON.stringify({ orderId, subtotal, shippingFee, total, lines: lines.length }),
+    });
+    return { orderId, orderNumber, subtotal, shippingFee, total, items: lines } as const;
+  });
+}
+
+export async function setOrderStatus(input: { orderId: number; status: OrderStatus; actorUserId?: number | null }) {
+  const database = await getDb();
+  if (!database) throw new Error("Database is not available");
+  return database.transaction(async tx => {
+    const rows = await tx.select().from(orders).where(eq(orders.id, input.orderId)).limit(1).for("update");
+    const order = rows[0];
+    if (!order) throw new Error("Order not found");
+    if (order.status === input.status) throw new Error(`Order ${order.orderNumber} is already ${input.status}`);
+    const allowed = allowedNextStatuses(order.status);
+    if (!allowed.includes(input.status)) {
+      throw new Error(`Cannot move ${order.orderNumber} from ${order.status} to ${input.status}. Allowed next: ${allowed.length ? allowed.join(", ") : "none"}`);
+    }
+    await tx.update(orders).set({ status: input.status }).where(eq(orders.id, order.id));
+    await tx.insert(auditLogs).values({
+      actorUserId: input.actorUserId ?? null,
+      action: "order.status_change",
+      entityType: "order",
+      entityId: order.orderNumber,
+      outcome: "success",
+      details: JSON.stringify({ from: order.status, to: input.status }),
+    });
+    return { orderId: order.id, orderNumber: order.orderNumber, from: order.status, to: input.status } as const;
+  });
+}
+
+export async function listOrders(input: { status?: OrderStatus; search?: string; limit?: number } = {}) {
+  const database = await getDb();
+  if (!database) return [];
+  const limit = Math.min(Math.max(Math.trunc(input.limit ?? 100), 1), 500);
+  const conditions = [];
+  if (input.status) conditions.push(eq(orders.status, input.status));
+  const search = input.search?.trim();
+  if (search) {
+    const pattern = `%${search}%`;
+    conditions.push(or(like(orders.orderNumber, pattern), like(orders.customerName, pattern), like(orders.customerPhone, pattern)));
+  }
+  const rows = await database
+    .select({
+      order: orders,
+      totalUnits: sql<number>`coalesce(sum(${orderItems.quantity}), 0)`,
+      lineCount: sql<number>`count(${orderItems.id})`,
+    })
+    .from(orders)
+    .leftJoin(orderItems, eq(orderItems.orderId, orders.id))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .groupBy(orders.id)
+    .orderBy(desc(orders.createdAt))
+    .limit(limit);
+  return rows.map(row => ({ ...row.order, totalUnits: Number(row.totalUnits ?? 0), lineCount: Number(row.lineCount ?? 0) }));
+}
+
+export async function getOrder(orderId: number) {
+  const database = await getDb();
+  if (!database) return null;
+  const rows = await database.select().from(orders).where(eq(orders.id, orderId)).limit(1);
+  if (!rows[0]) return null;
+  const items = await database.select().from(orderItems).where(eq(orderItems.orderId, orderId));
+  return { order: rows[0], items, allowedNextStatuses: allowedNextStatuses(rows[0].status) };
 }
 
 export async function listMissingItems(limit = 100) {

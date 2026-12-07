@@ -1,6 +1,7 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
+import OrdersView from "@/pages/Orders";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -47,6 +48,7 @@ const POS_BUILD_VERSION = "2026-12-04-1319";
 const navItems = [
   { id: "search", label: "Search", icon: SearchIcon },
   { id: "overview", label: "Work Order", icon: LayoutDashboard },
+  { id: "orders", label: "Orders", icon: ClipboardList },
   { id: "gl", label: "GLs", icon: Layers3 },
   { id: "scan", label: "Baking & Sorting", icon: ScanLine },
   { id: "receiving", label: "Receiving to Stock", icon: Inbox },
@@ -280,6 +282,7 @@ export default function Home() {
           <div className="mx-auto max-w-7xl">
             <div className={`mb-8 flex flex-col justify-between gap-4 md:flex-row md:items-end ${activeNav === "search" && !submittedQuery ? "hidden" : ""}`}><div><div className="mb-2 text-[11px] font-bold uppercase tracking-[0.18em] text-[#22c55e]">Premium internal operations</div><h1 className="text-3xl font-black tracking-tight md:text-4xl">{activeNav === "send-email" ? "Send Email" : activeNav === "create-user" ? "Create New User" : activeNav === "settings" ? "System Settings" : activeNav === "printers" ? "Connect Printer" : navItems.find(item => item.id === activeNav)?.label}</h1><p className="mt-2 text-sm text-slate-200">Manage orders, picking, receiving and warehouse printing.</p></div><div className="flex flex-wrap items-center justify-end gap-2"><Button variant="outline" onClick={() => void refreshAll()} className="rounded-xl border-slate-200"><Download className="mr-2 size-4" />Refresh</Button>{isLeader ? <><label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white/15 backdrop-blur-xl px-3 py-2 text-xs font-bold text-slate-200">Orders per GL <Input type="number" min={1} max={1000} value={ordersPerGlInput} onChange={event => setOrdersPerGlInput(event.target.value)} onBlur={saveOrdersPerGl} onKeyDown={event => event.key === "Enter" && event.currentTarget.blur()} disabled={updateGlCapacity.isPending} className="h-8 w-20 rounded-lg text-center font-mono text-sm text-[#22c55e]" /></label><Button onClick={() => createGL.mutate()} disabled={createGL.isPending || (overview.data?.readyOrders ?? 0) === 0} className="rounded-xl bg-[#0b0f0d] hover:bg-[#1f2937]"><Layers3 className="mr-2 size-4" />Create GL <span className="ml-2 rounded bg-white/15 px-2 py-0.5 text-[10px]">{glCapacity.data?.ordersPerGl ?? 1} {glCapacity.data?.ordersPerGl === 1 ? "order" : "orders"}</span></Button></> : <div className="rounded-xl border border-slate-200 bg-white/15 backdrop-blur-xl px-3 py-2 text-xs font-bold text-slate-200">Orders per GL: <span className="font-mono text-[#22c55e]">{glCapacity.data?.ordersPerGl ?? 1}</span></div>}</div></div>
             {message && <div className={`mb-6 flex items-center justify-between rounded-xl border px-4 py-3 text-sm font-semibold ${message.kind === "error" ? "border-red-200 bg-red-50 text-red-700" : "border-emerald-200 bg-emerald-50 text-emerald-700"}`}><span>{message.text}</span><button onClick={() => setMessage(null)}><X className="size-4" /></button></div>}
+            {activeNav === "orders" && <OrdersView />}
             {activeNav === "overview" && <Overview overview={overview.data} batches={batches.data} workOrders={workOrders.data} readyOrders={readyOrders.data?.length ?? 0} filter={workOrderFilter} onFilterChange={setWorkOrderFilter} onOpenGl={(id: number) => { setSelectedGlId(id); setActiveNav("gl"); }} />}
             {activeNav === "search" && <SearchView query={searchQuery} setQuery={setSearchQuery} submittedQuery={submittedQuery} onSearch={() => setSubmittedQuery(searchQuery.trim())} result={enquiry.data} onOpenGl={(id: number) => { setSelectedGlId(id); setActiveNav("gl"); }} onOpenCrm={() => setActiveNav("crm")} isLeader={isLeader} onCreateUser={(input: any) => createUser.mutate(input)} onResetPassword={(username: string) => resetPassword.mutate({ username })} />}
             {activeNav === "crm" && isLeader && <CustomerCrmView query={crmQuery} setQuery={setCrmQuery} result={customerCrm.data} complaints={customerComplaints.data} onCreateComplaint={(input: any) => createCustomerComplaint.mutate(input)} saving={createCustomerComplaint.isPending} />}

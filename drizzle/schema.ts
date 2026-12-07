@@ -84,6 +84,7 @@ export const orders = mysqlTable(
     address: text("address").notNull(),
     city: varchar("city", { length: 120 }).notNull(),
     orderType: mysqlEnum("orderType", ["b2c", "b2b"]).default("b2c").notNull(),
+    // Money columns are whole currency units (int). No decimals anywhere.
     subtotal: int("subtotal").notNull(),
     shippingFee: int("shippingFee").notNull().default(0),
     total: int("total").notNull(),
@@ -102,6 +103,17 @@ export const orders = mysqlTable(
 );
 export type Order = typeof orders.$inferSelect;
 export type InsertOrder = typeof orders.$inferInsert;
+
+// Gap-free document numbers. A counter row is locked inside the same
+// transaction that inserts the document, so two people creating an order at the
+// same moment get different numbers instead of colliding on max(id) + 1.
+export const counters = mysqlTable("counters", {
+  name: varchar("name", { length: 64 }).primaryKey(),
+  value: int("value").notNull().default(0),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+export type Counter = typeof counters.$inferSelect;
+export type InsertCounter = typeof counters.$inferInsert;
 
 export const crmMessageLogs = mysqlTable(
   "crm_message_logs",
