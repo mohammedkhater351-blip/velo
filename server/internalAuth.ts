@@ -6,6 +6,7 @@ import { INTERNAL_COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import { internalCredentials, users } from "../drizzle/schema";
 import { createAuthSession, createAuditLog, getDb, getUserByOpenId, revokeAuthSession } from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
+import { ENV } from "./_core/env";
 import { sdk } from "./_core/sdk";
 
 const SCRYPT_OPTIONS = { N: 16_384, r: 8, p: 1 };
@@ -73,7 +74,7 @@ export async function loginInternal(req: Request, res: Response, usernameInput: 
   if (!rows[0] || !rows[0].credential.active || !(await verifyPassword(password, rows[0].credential.passwordHash))) throw new Error("Invalid username or password");
   const sessionId = randomBytes(24).toString("hex");
   await createAuthSession({ sessionId, userId: rows[0].user.id, expiresAt: new Date(Date.now() + ONE_YEAR_MS), ipAddress: req.ip, userAgent: req.get("user-agent")?.slice(0, 512) });
-  const token = await sdk.signSession({ openId: rows[0].user.openId, appId: process.env.MANUS_PROJECT_ID ?? "", name: rows[0].user.name ?? username, sessionId });
+  const token = await sdk.signSession({ openId: rows[0].user.openId, appId: ENV.appId, name: rows[0].user.name ?? username, sessionId });
   res.cookie(INTERNAL_COOKIE_NAME, token, { ...getSessionCookieOptions(req), maxAge: ONE_YEAR_MS });
   return { user: rows[0].user, mustChangePassword: Boolean(rows[0].credential.mustChangePassword) };
 }
