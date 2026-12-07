@@ -210,8 +210,11 @@ export default function Home() {
     if (!isAuthenticated || !user) return;
     try {
       const previousVersion = localStorage.getItem("vos-build-version");
-      if (previousVersion === POS_BUILD_VERSION) return;
       localStorage.setItem("vos-build-version", POS_BUILD_VERSION);
+      // Only bounce the session when a previous build was recorded and it is a
+      // different one. On a first sign-in there is nothing to compare, and
+      // logging the person straight back out looked like a broken login.
+      if (!previousVersion || previousVersion === POS_BUILD_VERSION) return;
       void fetch("/api/internal/logout", { method: "POST", credentials: "include" }).finally(() => window.location.reload());
     } catch { /* private browsing can block storage; normal logout remains available */ }
   }, [isAuthenticated, user]);
