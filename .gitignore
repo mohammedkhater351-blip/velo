@@ -114,3 +114,9 @@ client/public/__manus__/version.json
 
 # Manus debug collector logs (written by vite dev plugin)
 .manus-logs/
+
+# Local app secret generated when APP_SECRET is not set
+.app-secret
+
+# Uploaded files (local storage)
+uploads/

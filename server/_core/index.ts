@@ -12,6 +12,7 @@ import { exportOrdersXlsx } from "../orderExport";
 import { registerLabelRoutes } from "../label";
 import { exportLocationsXlsx, exportStockXlsx } from "../inventoryExport";
 import { registerInternalAuthRoutes } from "../internalRoutes";
+import { UPLOAD_ROOT, UPLOAD_URL_PREFIX } from "../storage";
 
 async function startServer() {
   const app = express();
@@ -52,6 +53,8 @@ async function startServer() {
       createContext,
     })
   );
+  // uploaded files live on local disk (see server/storage.ts)
+  app.use(UPLOAD_URL_PREFIX, express.static(UPLOAD_ROOT, { maxAge: "1h", index: false }));
   // development mode uses Vite, production mode uses static files
   if (process.env.NODE_ENV === "development") {
     await setupVite(app, server);
