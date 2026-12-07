@@ -140,7 +140,7 @@ export const appRouter = router({
       .mutation(({ input }) => operations.scanSorting(input)),
     closeOrder: staffProcedure
       .input(z.object({ glId: z.number().int().positive(), orderId: z.number().int().positive() }))
-      .mutation(({ input }) => operations.closeOrder(input)),
+      .mutation(({ ctx, input }) => operations.closeOrder({ ...input, performedBy: ctx.user.id })),
     orders: staffProcedure
       .input(
         z

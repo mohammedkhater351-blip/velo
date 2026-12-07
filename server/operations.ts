@@ -244,27 +244,98 @@ export async function scanSorting(input: { glId: number; orderId: number; sku: s
   return { success: true, sku: input.sku, productName: item[0].productName } as const;
 }
 
-export async function closeOrder(input: { glId: number; orderId: number }) {
-  const { database, glOrder } = await getGlOrder(input.glId, input.orderId);
-  const items = await database.select().from(orderItems).where(eq(orderItems.orderId, input.orderId));
-  const scans = await database.select().from(pickingScans).where(and(eq(pickingScans.glId, input.glId), eq(pickingScans.orderId, input.orderId), eq(pickingScans.scanType, "sorting")));
-  const scanned = new Map<string, number>();
-  for (const scan of scans) scanned.set(scan.sku, (scanned.get(scan.sku) ?? 0) + scan.quantity);
+export async function closeOrder(input: { glId: number; orderId: number; performedBy?: number | null }) {
+  const database = await getDb();
+  if (!database) throw new Error("Database is not available");
+  return database.transaction(async tx => {
+    const rows = await tx
+      .select({ glOrder: glOrders, order: orders })
+      .from(glOrders)
+      .innerJoin(orders, eq(glOrders.orderId, orders.id))
+      .where(and(eq(glOrders.glId, input.glId), eq(glOrders.orderId, input.orderId)))
+      .limit(1)
+      .for("update");
+    const row = rows[0];
+    if (!row) throw new Error("Order is not part of this GL");
+    if (row.order.status === "done" || row.order.status === "missing") {
+      throw new Error(`Order ${row.order.orderNumber} is already closed (${row.order.status})`);
+    }
 
-  const missing = items.flatMap(item => {
-    const actual = scanned.get(item.sku ?? "") ?? 0;
-    return actual < item.quantity ? [{ sku: item.sku, productName: item.productName, expectedQuantity: item.quantity, scannedQuantity: actual, missingQuantity: item.quantity - actual }] : [];
+    const items = await tx.select().from(orderItems).where(eq(orderItems.orderId, input.orderId));
+    const scans = await tx
+      .select()
+      .from(pickingScans)
+      .where(and(eq(pickingScans.glId, input.glId), eq(pickingScans.orderId, input.orderId), eq(pickingScans.scanType, "sorting")));
+    const scanned = new Map<string, number>();
+    for (const scan of scans) {
+      if (!scan.sku) continue;
+      scanned.set(scan.sku, (scanned.get(scan.sku) ?? 0) + scan.quantity);
+    }
+
+    const missing = items.flatMap(item => {
+      const actual = scanned.get(item.sku ?? "") ?? 0;
+      return actual < item.quantity ? [{ sku: item.sku, productName: item.productName, expectedQuantity: item.quantity, scannedQuantity: actual, missingQuantity: item.quantity - actual }] : [];
+    });
+    const state = missing.length > 0 ? "missing" : "done";
+
+    // Stock leaves the building here: one decrement and one "out" movement per
+    // SKU actually scanned, capped at what the order asked for. The update is
+    // guarded on quantity >= shipped, so a concurrent close cannot push a
+    // quantity below zero.
+    for (const item of items) {
+      if (!item.sku) continue;
+      const shipped = Math.min(scanned.get(item.sku) ?? 0, item.quantity);
+      if (shipped <= 0) continue;
+      const inventory = await tx.select().from(inventoryItems).where(eq(inventoryItems.sku, item.sku)).limit(1).for("update");
+      const stock = inventory[0];
+      if (!stock) throw new Error(`SKU ${item.sku} is not in inventory any more`);
+      if (stock.quantity < shipped) {
+        throw new Error(`Not enough stock for ${item.sku}: ${stock.quantity} on hand, ${shipped} scanned. Adjust the count or close the order as missing first.`);
+      }
+      const nextQuantity = stock.quantity - shipped;
+      const updated = await tx
+        .update(inventoryItems)
+        .set({ quantity: sql`${inventoryItems.quantity} - ${shipped}`, currentState: nextQuantity === 0 ? "out_of_stock" : stock.currentState })
+        .where(and(eq(inventoryItems.id, stock.id), gte(inventoryItems.quantity, shipped)));
+      const affected = Number((updated as unknown as { affectedRows?: number }[])?.[0]?.affectedRows ?? 0);
+      if (affected !== 1) throw new Error(`Stock for ${item.sku} changed while closing; nothing was written, try again`);
+      const location = stock.stockLocationId
+        ? await tx.select().from(stockLocations).where(eq(stockLocations.id, stock.stockLocationId)).limit(1)
+        : [];
+      await tx.insert(stockMovements).values({
+        itemCode: item.sku,
+        movementType: "out",
+        fromLocationCode: location[0]?.code ?? null,
+        quantity: shipped,
+        referenceType: "order",
+        referenceId: String(input.orderId),
+        reason: `closed as ${state}`,
+        performedBy: input.performedBy ?? null,
+      });
+    }
+
+    if (missing.length > 0) {
+      await tx.insert(missingItems).values(missing.map(item => ({ glId: input.glId, orderId: input.orderId, ...item })));
+    }
+    await tx.update(glOrders).set({ status: state }).where(eq(glOrders.id, row.glOrder.id));
+    await tx.update(orders).set({ status: state }).where(eq(orders.id, input.orderId));
+
+    const remaining = await tx
+      .select()
+      .from(glOrders)
+      .where(and(eq(glOrders.glId, input.glId), inArray(glOrders.status, ["queued", "picking", "sorting", "waiting_customer"])));
+    if (remaining.length === 0) await tx.update(glBatches).set({ status: "completed" }).where(eq(glBatches.id, input.glId));
+
+    await tx.insert(auditLogs).values({
+      actorUserId: input.performedBy ?? null,
+      action: "order.close",
+      entityType: "order",
+      entityId: row.order.orderNumber,
+      outcome: "success",
+      details: JSON.stringify({ status: state, missing: missing.length, unitsShipped: items.reduce((sum, item) => sum + Math.min(scanned.get(item.sku ?? "") ?? 0, item.quantity), 0) }),
+    });
+    return { status: state, missing } as const;
   });
-  const state = missing.length > 0 ? "missing" : "done";
-  if (missing.length > 0) {
-    await database.insert(missingItems).values(missing.map(item => ({ glId: input.glId, orderId: input.orderId, ...item })));
-  }
-  await database.update(glOrders).set({ status: state }).where(eq(glOrders.id, glOrder.id));
-  await database.update(orders).set({ status: state }).where(eq(orders.id, input.orderId));
-
-  const remaining = await database.select().from(glOrders).where(and(eq(glOrders.glId, input.glId), inArray(glOrders.status, ["queued", "picking", "sorting", "waiting_customer"])));
-  if (remaining.length === 0) await database.update(glBatches).set({ status: "completed" }).where(eq(glBatches.id, input.glId));
-  return { status: state, missing } as const;
 }
 
 const ORDER_NUMBER_COUNTER = "order";
