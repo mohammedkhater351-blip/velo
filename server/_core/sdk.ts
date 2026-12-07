@@ -33,9 +33,9 @@ class OAuthService {
   constructor(private client: ReturnType<typeof axios.create>) {
     console.log("[OAuth] Initialized with baseURL:", ENV.oAuthServerUrl);
     if (!ENV.oAuthServerUrl) {
-      console.error(
-        "[OAuth] ERROR: MANUS_OAUTH_API_URL is not configured! Set MANUS_OAUTH_API_URL environment variable."
-      );
+      // Expected off Manus: this app signs people in with its own username and
+      // password. Only the unused "Sign in with Manus" route needs OAuth.
+      console.log("[OAuth] No OAuth server configured; the internal login is used.");
     }
   }
 
