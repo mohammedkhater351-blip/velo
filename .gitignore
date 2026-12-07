@@ -120,3 +120,6 @@ client/public/__manus__/version.json
 
 # Uploaded files (local storage)
 uploads/
+
+# First-run demo login written by pnpm seed
+demo-login.txt

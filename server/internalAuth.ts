@@ -37,7 +37,7 @@ function temporaryPassword() {
   return `Velo@${randomBytes(5).toString("base64url")}`;
 }
 
-export async function createInternalUser(input: { username: string; name: string; email?: string; userLabel?: string; role: "leader" | "staff"; password: string; actorUserId: number }) {
+export async function createInternalUser(input: { username: string; name: string; email?: string; userLabel?: string; role: "leader" | "staff"; password: string; actorUserId?: number | null }) {
   const database = await getDb();
   if (!database) throw new Error("Database is not available");
   const username = input.username.trim().toLowerCase();
@@ -49,7 +49,7 @@ export async function createInternalUser(input: { username: string; name: string
   const [userResult] = await database.insert(users).values({ openId, name: input.name.trim(), email: input.email?.trim() || null, userLabel: input.userLabel?.trim() || null, loginMethod: "internal", role: input.role });
   const userId = Number(userResult.insertId);
   await database.insert(internalCredentials).values({ userId, username, passwordHash: await hashPassword(input.password), mustChangePassword: 0, active: 1 });
-  await createAuditLog({ actorUserId: input.actorUserId, action: "user.create_internal", entityType: "user", entityId: String(userId), outcome: "success", details: JSON.stringify({ username, role: input.role }) });
+  await createAuditLog({ actorUserId: input.actorUserId ?? null, action: "user.create_internal", entityType: "user", entityId: String(userId), outcome: "success", details: JSON.stringify({ username, role: input.role }) });
   return { userId, username, role: input.role };
 }
 
