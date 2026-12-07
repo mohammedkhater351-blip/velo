@@ -1,0 +1,1 @@
+ALTER TABLE `orders` ADD `shipmentOrder` varchar(64);

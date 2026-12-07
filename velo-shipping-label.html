@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Velo — بوليصة شحن</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,700;1,700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="velo-shipping-label.css" />
+</head>
+<body>
+  <main class="print-sheet" aria-label="بوليصة شحن Velo">
+    <section class="label-card">
+      <div class="gold-line"></div>
+
+      <header class="label-header">
+        <div class="brand-block">
+          <div class="brand-mark" aria-hidden="true">V</div>
+          <div>
+            <div class="brand-name">Velo</div>
+            <div class="brand-subtitle">Mobile Accessories · إكسسوارات المحمول</div>
+          </div>
+        </div>
+        <div class="label-type">
+          <span>بوليصة شحن</span>
+          <small>SHIPPING LABEL</small>
+        </div>
+      </header>
+
+      <div class="divider"></div>
+
+      <section class="order-banner">
+        <div>
+          <span class="eyebrow">رقم الطلب · ORDER NUMBER</span>
+          <strong id="orderNumber">VELO-20261017-0042</strong>
+        </div>
+        <div class="order-date">
+          <span class="eyebrow">التاريخ · DATE</span>
+          <strong id="orderDate">17 أكتوبر 2026 · 17 Oct 2026</strong>
+        </div>
+      </section>
+
+      <section class="customer-section">
+        <div class="section-heading">
+          <span class="heading-icon">01</span>
+          <div>
+            <h2>بيانات العميل</h2>
+            <p>CUSTOMER DETAILS</p>
+          </div>
+        </div>
+
+        <dl class="details-grid">
+          <div class="detail-row full-width">
+            <dt>الاسم<br><span>NAME</span></dt>
+            <dd id="customerName">أحمد محمد علي</dd>
+          </div>
+          <div class="detail-row">
+            <dt>الهاتف<br><span>PHONE</span></dt>
+            <dd id="customerPhone" dir="ltr">+20 10 1234 5678</dd>
+          </div>
+          <div class="detail-row">
+            <dt>المدينة<br><span>CITY</span></dt>
+            <dd id="customerCity">القاهرة · Cairo</dd>
+          </div>
+          <div class="detail-row full-width address-row">
+            <dt>العنوان<br><span>ADDRESS</span></dt>
+            <dd id="customerAddress">15 شارع التحرير، الدقي، الجيزة، جمهورية مصر العربية</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="shipping-section">
+        <div class="section-heading">
+          <span class="heading-icon">02</span>
+          <div>
+            <h2>تفاصيل التسليم</h2>
+            <p>DELIVERY DETAILS</p>
+          </div>
+        </div>
+        <div class="payment-row">
+          <span>طريقة الدفع · PAYMENT METHOD</span>
+          <strong id="paymentMethod">الدفع عند الاستلام · Cash on Delivery</strong>
+        </div>
+      </section>
+
+      <footer class="label-footer">
+        <div class="qr-block">
+          <img id="orderQr" alt="QR Code لرقم الطلب" src="https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=8&data=VELO-20261017-0042" />
+          <div>
+            <strong>امسح لتتبع الطلب</strong>
+            <small>SCAN TO VIEW ORDER</small>
+          </div>
+        </div>
+        <div class="footer-note">
+          <div class="mini-logo">Velo</div>
+          <p>شكرًا لاختيارك Velo</p>
+          <span>Thank you for choosing Velo</span>
+        </div>
+      </footer>
+
+      <div class="gold-line bottom-line"></div>
+    </section>
+  </main>
+
+  <button class="print-button" type="button" onclick="window.print()">طباعة البوليصة · Print label</button>
+
+  <script>
+    // استبدل هذه القيم تلقائيًا من بيانات الطلب في متجرك عند الربط لاحقًا.
+    const order = {
+      number: 'VELO-20261017-0042',
+      date: '17 أكتوبر 2026 · 17 Oct 2026',
+      name: 'أحمد محمد علي',
+      phone: '+20 10 1234 5678',
+      city: 'القاهرة · Cairo',
+      address: '15 شارع التحرير، الدقي، الجيزة، جمهورية مصر العربية',
+      payment: 'الدفع عند الاستلام · Cash on Delivery'
+    };
+
+    document.title = `${order.number} — Velo Shipping Label`;
+    document.getElementById('orderNumber').textContent = order.number;
+    document.getElementById('orderDate').textContent = order.date;
+    document.getElementById('customerName').textContent = order.name;
+    document.getElementById('customerPhone').textContent = order.phone;
+    document.getElementById('customerCity').textContent = order.city;
+    document.getElementById('customerAddress').textContent = order.address;
+    document.getElementById('paymentMethod').textContent = order.payment;
+    document.getElementById('orderQr').src = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=8&data=${encodeURIComponent(order.number)}`;
+  </script>
+</body>
+</html>
