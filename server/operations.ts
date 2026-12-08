@@ -15,7 +15,7 @@ import {
   systemSettings,
 } from "../drizzle/schema";
 import { createAuditLog, getDb } from "./db";
-import { priceForLine, type PriceTier } from "./catalog";
+import { priceForLine, type PriceReason, type PriceTier } from "./catalog";
 
 const ORDERS_PER_GL_KEY = "orders_per_gl";
 const DEFAULT_ORDERS_PER_GL = 1;
@@ -426,7 +426,10 @@ export async function createOrder(input: CreateOrderInput) {
       if (!found[0]) throw new Error(`SKU ${sku} is not in inventory`);
       // The price list has the last word: a line that reaches the wholesale
       // threshold is charged the wholesale price, whoever sent what.
-      const priced = input.applyWholesale === false ? { unitPrice, priceTier: "retail" as PriceTier } : priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku) });
+      const priced =
+        input.applyWholesale === false
+          ? { unitPrice, priceTier: "retail" as PriceTier, priceReason: "retail" as PriceReason }
+          : priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku), orderType: input.orderType });
       lines.push({ sku, productName: found[0].productName, quantity, unitPrice: priced.unitPrice, priceTier: priced.priceTier, lineTotal: quantity * priced.unitPrice });
     }
     const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);

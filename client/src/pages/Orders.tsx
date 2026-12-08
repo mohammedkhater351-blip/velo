@@ -70,18 +70,21 @@ export default function OrdersView() {
   // The same rule the server applies, so the total on screen is the total that
   // gets saved.
   const threshold = priceList.data?.threshold ?? 5;
-  function tierFor(sku: string, quantity: number) {
+  // Mirrors priceForLine on the server: a B2B order is wholesale from the first
+  // piece, a B2C order only when the line reaches the threshold.
+  function tierFor(sku: string, quantity: number, orderType: "b2c" | "b2b") {
     const entry = priceList.data?.prices?.[sku];
     if (!entry) return null;
+    if (orderType === "b2b") return { unitPrice: entry.wholesalePrice, retailPrice: entry.retailPrice, tier: "wholesale" as const, reason: "type" as const };
     return quantity >= threshold
-      ? { unitPrice: entry.wholesalePrice, retailPrice: entry.retailPrice, tier: "wholesale" as const }
-      : { unitPrice: entry.retailPrice, retailPrice: entry.retailPrice, tier: "retail" as const };
+      ? { unitPrice: entry.wholesalePrice, retailPrice: entry.retailPrice, tier: "wholesale" as const, reason: "quantity" as const }
+      : { unitPrice: entry.retailPrice, retailPrice: entry.retailPrice, tier: "retail" as const, reason: "retail" as const };
   }
 
   const previewSubtotal = lines.reduce((sum, line) => {
     const quantity = Number(line.quantity) || 0;
     const typed = Number(line.unitPrice) || 0;
-    const priced = tierFor(line.sku, quantity);
+    const priced = tierFor(line.sku, quantity, orderType);
     return sum + quantity * (priced?.tier === "wholesale" ? priced.unitPrice : typed);
   }, 0);
   const previewTotal = previewSubtotal + (Number(shippingFee) || 0);
@@ -89,8 +92,10 @@ export default function OrdersView() {
   const createOrder = trpc.operations.createOrder.useMutation({
     onSuccess: (result, variables) => {
       const created = (variables.orderType ?? "b2c").toUpperCase();
-      const wholesale = (variables.items ?? []).filter(item => tierFor(item.sku, item.quantity)?.tier === "wholesale").length;
-      const wholesaleNote = wholesale ? ` ${wholesale} line(s) at the wholesale price.` : "";
+      const orderTypeUsed = variables.orderType ?? "b2c";
+      const wholesale = (variables.items ?? []).filter(item => tierFor(item.sku, item.quantity, orderTypeUsed)?.tier === "wholesale").length;
+      const why = orderTypeUsed === "b2b" ? "the order is B2B, so every line is wholesale" : `the line reached ${threshold} pieces`;
+      const wholesaleNote = wholesale ? ` ${wholesale} line(s) at the wholesale price (${why}).` : "";
       setMessage({ kind: "success", text: `Order ${result.orderNumber} created as ${created}: ${result.items.length} line(s), total ${result.total}.${wholesaleNote} It is now "new" and waiting for a GL.` });
       setCustomerName("");
       setCustomerPhone("");
@@ -188,6 +193,7 @@ export default function OrdersView() {
                 <option value="b2c">B2C — a customer</option>
                 <option value="b2b">B2B — a business client</option>
               </select>
+              {orderType === "b2b" && <span className="mt-1 block text-[11px] font-bold normal-case tracking-normal text-emerald-700">B2B order: every line is charged the wholesale price, whatever the quantity.</span>}
             </label>
             <label className="space-y-1 text-xs font-bold uppercase tracking-wide text-slate-300">
               Payment method
@@ -209,7 +215,8 @@ export default function OrdersView() {
               </Button>
             </div>
             {lines.map((line, index) => {
-              const priced = tierFor(line.sku, Math.trunc(Number(line.quantity) || 0));
+              const quantity = Math.trunc(Number(line.quantity) || 0);
+              const priced = tierFor(line.sku, quantity, orderType);
               return (
                 <div key={index} className="space-y-1">
                   <div className="grid gap-2 md:grid-cols-[1fr_110px_130px_auto]">
@@ -229,7 +236,9 @@ export default function OrdersView() {
                   </div>
                   {priced?.tier === "wholesale" && (
                     <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
-                      Wholesale price applies: {threshold}+ pieces of {line.sku.trim()} are charged {priced.unitPrice} each instead of {priced.retailPrice}. This line totals {Math.trunc(Number(line.quantity) || 0) * priced.unitPrice}.
+                      {priced.reason === "type"
+                        ? `B2B order: this line is charged the wholesale price, ${priced.unitPrice} each instead of ${priced.retailPrice}, because the order type is B2B and not because of the quantity. This line totals ${quantity * priced.unitPrice}.`
+                        : `Wholesale price applies: ${threshold}+ pieces of ${line.sku.trim()} are charged ${priced.unitPrice} each instead of ${priced.retailPrice}. This line totals ${quantity * priced.unitPrice}.`}
                     </p>
                   )}
                 </div>

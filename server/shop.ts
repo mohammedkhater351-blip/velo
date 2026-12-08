@@ -14,18 +14,21 @@
 
 import { inArray } from "drizzle-orm";
 import { inventoryItems } from "../drizzle/schema";
-import { CATALOG, CURRENCY_AR, SHIPPING_FEE, SHOP_WHOLESALE_PRICING } from "./catalog";
+import { CATALOG, CURRENCY_AR, SHIPPING_FEE, SHOP_WHOLESALE_PRICING, WHOLESALE_THRESHOLD } from "./catalog";
 import { getDb } from "./db";
 import { createOrder } from "./operations";
 
-// What the shop is allowed to know about a product. The wholesale price stays on
-// the server: the shop shows and charges the retail price only.
+// What the shop needs about a product. Both prices are here because the shop has
+// to show the price it actually charges once a line reaches the threshold. It
+// never labels that price as wholesale, never shows it beside the retail price
+// and never explains the threshold.
 export type ShopProduct = {
   sku: string;
   nameAr: string;
   nameEn: string;
   descriptionAr: string;
   retailPrice: number;
+  wholesalePrice: number;
   badgeAr?: string;
   onHand: number;
   available: boolean;
@@ -64,12 +67,13 @@ export async function listShopProducts() {
       nameEn: product.nameEn,
       descriptionAr: product.descriptionAr,
       retailPrice: product.retailPrice,
+      wholesalePrice: product.wholesalePrice,
       badgeAr: product.badgeAr,
       onHand,
       available: onHand > 0,
     };
   });
-  return { shippingFee: SHIPPING_FEE, currency: CURRENCY_AR, products };
+  return { shippingFee: SHIPPING_FEE, currency: CURRENCY_AR, wholesaleThreshold: WHOLESALE_THRESHOLD, products };
 }
 
 export async function placeShopOrder(input: ShopOrderInput) {

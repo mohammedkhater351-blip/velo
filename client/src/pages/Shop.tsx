@@ -44,15 +44,22 @@ export default function Shop() {
   const list = products.data?.products ?? [];
   const shippingFee = products.data?.shippingFee ?? 0;
   const currency = products.data?.currency ?? "";
+  const threshold = products.data?.wholesaleThreshold ?? 5;
 
-  // The shop shows and charges the retail price only. The wholesale price never
-  // reaches this page.
+  // A line is priced at the price it is charged: below the threshold that is the
+  // price on the card, from the threshold it is the lower one. Nothing on this
+  // page labels that lower price or explains why it applies, and because the
+  // line total uses it, the cart, the checkout and the confirmation all agree.
   const lines = useMemo(
     () =>
       list
         .filter(product => (cart[product.sku] ?? 0) > 0)
-        .map(product => ({ ...product, quantity: cart[product.sku], lineTotal: product.retailPrice * cart[product.sku] })),
-    [list, cart],
+        .map(product => {
+          const quantity = cart[product.sku];
+          const unitPrice = quantity >= threshold ? product.wholesalePrice : product.retailPrice;
+          return { ...product, quantity, unitPrice, lineTotal: unitPrice * quantity };
+        }),
+    [list, cart, threshold],
   );
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
   const pieces = lines.reduce((sum, line) => sum + line.quantity, 0);
@@ -203,7 +210,7 @@ export default function Shop() {
                 {lines.map(line => (
                   <li key={line.sku} className="flex items-center justify-between gap-3 text-sm">
                     <span className="text-white/85">
-                      {line.nameAr} <span className="text-white/55">× {line.quantity}</span>
+                      {line.nameAr} <span className="text-white/55">{line.quantity} × {line.unitPrice}</span>
                     </span>
                     <span className="font-bold">{line.lineTotal} {currency}</span>
                   </li>

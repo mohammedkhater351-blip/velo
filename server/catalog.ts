@@ -50,19 +50,22 @@ export const WHOLESALE_SCOPE: "line" | "cart" = "line";
 
 export type PriceTier = "retail" | "wholesale";
 
+/** Why a line was priced the way it was. */
+export type PriceReason = "retail" | "quantity" | "type";
+
 /**
  * Whether the public shop charges the wholesale price when a cart line reaches
  * the threshold.
  *
- * Off: the shop always charges the retail price a shopper is shown, and the
- * wholesale rule applies to the admin intake only. This is the safe setting,
- * because a shopper never sees a total that does not match the prices on the
- * products.
+ * On: the shop charges the lower price at the threshold and shows that price as
+ * the price, so the line total and the order total always match what the shopper
+ * is told. The shop never names the wholesale price, never shows a second price
+ * and never explains the threshold.
  *
- * On: the shop charges the wholesale price at the threshold, silently, since it
- * never displays that price. Nothing else changes.
+ * Off: the shop always charges retail. This is the safe setting if a total that
+ * moves at five pieces is not wanted.
  */
-export const SHOP_WHOLESALE_PRICING = false;
+export const SHOP_WHOLESALE_PRICING = true;
 
 export const CATALOG: CatalogProduct[] = [
   {
@@ -147,20 +150,29 @@ export const PRICE_LIST: Record<string, { retailPrice: number; wholesalePrice: n
 );
 
 /**
- * The one place the wholesale rule lives.
+ * The one place the wholesale rules live.
  *
- * - A SKU that is not on the price list keeps the price it was given, as
- *   retail, so the admin intake can still price a one-off SKU by hand.
- * - A line that reaches the threshold is charged the wholesale price from the
- *   list, whatever price the caller sent, and is marked "wholesale" so the
- *   screen and the saved order can say so.
- * - Everything else is charged the price the caller sent, which for the shop is
- *   the retail price from this file.
+ * Two rules, in this order:
+ * 1. A B2B order is wholesale from the first piece, on every line, whatever the
+ *    quantity. The order type is the reason, not the count.
+ * 2. A B2C order is retail unless one line reaches the threshold for that one
+ *    product (WHOLESALE_THRESHOLD, counted per WHOLESALE_SCOPE).
+ *
+ * A SKU that is not on the price list has no wholesale price to charge, so it
+ * keeps the price it was given, as retail, under either type. That is what lets
+ * the admin intake still price a one-off SKU by hand.
  */
-export function priceForLine(input: { sku: string; quantity: number; unitPrice: number; productQuantity?: number }): { unitPrice: number; priceTier: PriceTier } {
+export function priceForLine(input: {
+  sku: string;
+  quantity: number;
+  unitPrice: number;
+  productQuantity?: number;
+  orderType?: "b2c" | "b2b";
+}): { unitPrice: number; priceTier: PriceTier; priceReason: PriceReason } {
   const prices = PRICE_LIST[input.sku];
-  if (!prices) return { unitPrice: input.unitPrice, priceTier: "retail" };
+  if (!prices) return { unitPrice: input.unitPrice, priceTier: "retail", priceReason: "retail" };
+  if (input.orderType === "b2b") return { unitPrice: prices.wholesalePrice, priceTier: "wholesale", priceReason: "type" };
   const counted = WHOLESALE_SCOPE === "cart" ? input.productQuantity ?? input.quantity : input.quantity;
-  if (counted >= WHOLESALE_THRESHOLD) return { unitPrice: prices.wholesalePrice, priceTier: "wholesale" };
-  return { unitPrice: input.unitPrice, priceTier: "retail" };
+  if (counted >= WHOLESALE_THRESHOLD) return { unitPrice: prices.wholesalePrice, priceTier: "wholesale", priceReason: "quantity" };
+  return { unitPrice: input.unitPrice, priceTier: "retail", priceReason: "retail" };
 }
