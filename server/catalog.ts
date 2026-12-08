@@ -50,6 +50,20 @@ export const WHOLESALE_SCOPE: "line" | "cart" = "line";
 
 export type PriceTier = "retail" | "wholesale";
 
+/**
+ * Whether the public shop charges the wholesale price when a cart line reaches
+ * the threshold.
+ *
+ * Off: the shop always charges the retail price a shopper is shown, and the
+ * wholesale rule applies to the admin intake only. This is the safe setting,
+ * because a shopper never sees a total that does not match the prices on the
+ * products.
+ *
+ * On: the shop charges the wholesale price at the threshold, silently, since it
+ * never displays that price. Nothing else changes.
+ */
+export const SHOP_WHOLESALE_PRICING = false;
+
 export const CATALOG: CatalogProduct[] = [
   {
     sku: "DEMO-ACC-001",

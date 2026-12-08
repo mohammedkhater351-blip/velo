@@ -14,11 +14,22 @@
 
 import { inArray } from "drizzle-orm";
 import { inventoryItems } from "../drizzle/schema";
-import { CATALOG, CURRENCY_AR, SHIPPING_FEE, WHOLESALE_THRESHOLD, type CatalogProduct } from "./catalog";
+import { CATALOG, CURRENCY_AR, SHIPPING_FEE, SHOP_WHOLESALE_PRICING } from "./catalog";
 import { getDb } from "./db";
 import { createOrder } from "./operations";
 
-export type ShopProduct = CatalogProduct & { onHand: number; available: boolean };
+// What the shop is allowed to know about a product. The wholesale price stays on
+// the server: the shop shows and charges the retail price only.
+export type ShopProduct = {
+  sku: string;
+  nameAr: string;
+  nameEn: string;
+  descriptionAr: string;
+  retailPrice: number;
+  badgeAr?: string;
+  onHand: number;
+  available: boolean;
+};
 
 export type ShopOrderInput = {
   customerName: string;
@@ -47,9 +58,18 @@ export async function listShopProducts() {
   const stock = await stockBySku(CATALOG.map(product => product.sku));
   const products: ShopProduct[] = CATALOG.map(product => {
     const onHand = stock.get(product.sku) ?? 0;
-    return { ...product, onHand, available: onHand > 0 };
+    return {
+      sku: product.sku,
+      nameAr: product.nameAr,
+      nameEn: product.nameEn,
+      descriptionAr: product.descriptionAr,
+      retailPrice: product.retailPrice,
+      badgeAr: product.badgeAr,
+      onHand,
+      available: onHand > 0,
+    };
   });
-  return { shippingFee: SHIPPING_FEE, currency: CURRENCY_AR, wholesaleThreshold: WHOLESALE_THRESHOLD, products };
+  return { shippingFee: SHIPPING_FEE, currency: CURRENCY_AR, products };
 }
 
 export async function placeShopOrder(input: ShopOrderInput) {
@@ -92,6 +112,7 @@ export async function placeShopOrder(input: ShopOrderInput) {
     address: note ? `${address} — ملاحظة: ${note}` : address,
     city,
     orderType: "b2c",
+    applyWholesale: SHOP_WHOLESALE_PRICING,
     paymentMethod: "cod",
     shippingFee: SHIPPING_FEE,
     items: [...wanted].map(([sku, quantity]) => ({

@@ -375,6 +375,8 @@ export type CreateOrderInput = {
   address: string;
   city: string;
   orderType?: "b2c" | "b2b";
+  /** Set to false to charge the price sent for every line and skip the wholesale rule. */
+  applyWholesale?: boolean;
   paymentMethod: "cod" | "credit_card" | "vodafone_cash" | "instapay";
   shippingFee?: number;
   items: { sku: string; quantity: number; unitPrice: number }[];
@@ -424,7 +426,7 @@ export async function createOrder(input: CreateOrderInput) {
       if (!found[0]) throw new Error(`SKU ${sku} is not in inventory`);
       // The price list has the last word: a line that reaches the wholesale
       // threshold is charged the wholesale price, whoever sent what.
-      const priced = priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku) });
+      const priced = input.applyWholesale === false ? { unitPrice, priceTier: "retail" as PriceTier } : priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku) });
       lines.push({ sku, productName: found[0].productName, quantity, unitPrice: priced.unitPrice, priceTier: priced.priceTier, lineTotal: quantity * priced.unitPrice });
     }
     const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
