@@ -14,7 +14,7 @@
 
 import { inArray } from "drizzle-orm";
 import { inventoryItems } from "../drizzle/schema";
-import { CATALOG, CURRENCY_AR, SHIPPING_FEE, type CatalogProduct } from "./catalog";
+import { CATALOG, CURRENCY_AR, SHIPPING_FEE, WHOLESALE_THRESHOLD, type CatalogProduct } from "./catalog";
 import { getDb } from "./db";
 import { createOrder } from "./operations";
 
@@ -49,7 +49,7 @@ export async function listShopProducts() {
     const onHand = stock.get(product.sku) ?? 0;
     return { ...product, onHand, available: onHand > 0 };
   });
-  return { shippingFee: SHIPPING_FEE, currency: CURRENCY_AR, products };
+  return { shippingFee: SHIPPING_FEE, currency: CURRENCY_AR, wholesaleThreshold: WHOLESALE_THRESHOLD, products };
 }
 
 export async function placeShopOrder(input: ShopOrderInput) {
@@ -97,7 +97,7 @@ export async function placeShopOrder(input: ShopOrderInput) {
     items: [...wanted].map(([sku, quantity]) => ({
       sku,
       quantity,
-      unitPrice: bySku.get(sku)!.price,
+      unitPrice: bySku.get(sku)!.retailPrice,
     })),
   });
 
@@ -111,6 +111,7 @@ export async function placeShopOrder(input: ShopOrderInput) {
       nameAr: bySku.get(line.sku)?.nameAr ?? line.productName,
       quantity: line.quantity,
       unitPrice: line.unitPrice,
+      priceTier: line.priceTier,
       lineTotal: line.lineTotal,
     })),
   };

@@ -7,6 +7,17 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1" />
     <title>POS — Premium Operations Logistic System</title>
+    <!-- The system's own install identity: its icon, its name on the home
+         screen, and its start URL. The shop swaps these for its own while its
+         page is open; see client/src/pages/Shop.tsx. -->
+    <link rel="manifest" href="/manifest-admin.webmanifest" />
+    <link rel="icon" href="/icons/admin-192.png" />
+    <link rel="apple-touch-icon" href="/icons/admin-180.png" />
+    <meta name="theme-color" content="#0b0f0d" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="POS System" />
     <!-- THIS IS THE START OF A COMMENT BLOCK, BLOCK TO BE DELETED: Google Fonts here, example:
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

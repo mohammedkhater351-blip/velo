@@ -10,6 +10,18 @@ import "./index.css";
 
 const queryClient = new QueryClient();
 
+// Both apps (the system and the shop) are served by this one page shell, so one
+// registration covers both installs. The worker caches nothing; it exists so the
+// browser can offer to install them.
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    void navigator.serviceWorker.register("/sw.js").catch(() => {
+      // Not fatal: without a worker the apps still work, they just cannot be
+      // installed from the browser prompt.
+    });
+  });
+}
+
 const redirectToLoginIfUnauthorized = (error: unknown) => {
   if (!(error instanceof TRPCClientError)) return;
   if (typeof window === "undefined") return;

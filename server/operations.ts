@@ -15,6 +15,7 @@ import {
   systemSettings,
 } from "../drizzle/schema";
 import { createAuditLog, getDb } from "./db";
+import { priceForLine, type PriceTier } from "./catalog";
 
 const ORDERS_PER_GL_KEY = "orders_per_gl";
 const DEFAULT_ORDERS_PER_GL = 1;
@@ -401,8 +402,15 @@ export async function createOrder(input: CreateOrderInput) {
   if (!Number.isInteger(shippingFee) || shippingFee < 0) throw new Error("Shipping fee must be zero or more");
 
   return database.transaction(async tx => {
-    const lines: { sku: string; productName: string; quantity: number; unitPrice: number; lineTotal: number }[] = [];
+    const lines: { sku: string; productName: string; quantity: number; unitPrice: number; priceTier: PriceTier; lineTotal: number }[] = [];
     const seen = new Set<string>();
+    // Pieces of each SKU across the whole order. Only consulted when
+    // WHOLESALE_SCOPE is "cart"; with the "line" rule it is ignored.
+    const quantityBySku = new Map<string, number>();
+    for (const raw of input.items) {
+      const sku = raw.sku.trim();
+      quantityBySku.set(sku, (quantityBySku.get(sku) ?? 0) + Math.max(Math.trunc(Number(raw.quantity) || 0), 0));
+    }
     for (const raw of input.items) {
       const sku = raw.sku.trim();
       if (!sku) throw new Error("Every line needs a SKU");
@@ -414,7 +422,10 @@ export async function createOrder(input: CreateOrderInput) {
       if (!Number.isInteger(unitPrice) || unitPrice < 0) throw new Error(`Unit price for ${sku} must be zero or more`);
       const found = await tx.select().from(inventoryItems).where(eq(inventoryItems.sku, sku)).limit(1);
       if (!found[0]) throw new Error(`SKU ${sku} is not in inventory`);
-      lines.push({ sku, productName: found[0].productName, quantity, unitPrice, lineTotal: quantity * unitPrice });
+      // The price list has the last word: a line that reaches the wholesale
+      // threshold is charged the wholesale price, whoever sent what.
+      const priced = priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku) });
+      lines.push({ sku, productName: found[0].productName, quantity, unitPrice: priced.unitPrice, priceTier: priced.priceTier, lineTotal: quantity * priced.unitPrice });
     }
     const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
     const total = subtotal + shippingFee;
@@ -440,7 +451,7 @@ export async function createOrder(input: CreateOrderInput) {
       entityType: "order",
       entityId: orderNumber,
       outcome: "success",
-      details: JSON.stringify({ orderId, subtotal, shippingFee, total, lines: lines.length }),
+      details: JSON.stringify({ orderId, subtotal, shippingFee, total, lines: lines.length, wholesaleLines: lines.filter(line => line.priceTier === "wholesale").length }),
     });
     return { orderId, orderNumber, subtotal, shippingFee, total, items: lines } as const;
   });
@@ -471,12 +482,13 @@ export async function setOrderStatus(input: { orderId: number; status: OrderStat
   });
 }
 
-export async function listOrders(input: { status?: OrderStatus; search?: string; limit?: number } = {}) {
+export async function listOrders(input: { status?: OrderStatus; search?: string; orderType?: "b2c" | "b2b"; limit?: number } = {}) {
   const database = await getDb();
   if (!database) return [];
   const limit = Math.min(Math.max(Math.trunc(input.limit ?? 100), 1), 500);
   const conditions = [];
   if (input.status) conditions.push(eq(orders.status, input.status));
+  if (input.orderType) conditions.push(eq(orders.orderType, input.orderType));
   const search = input.search?.trim();
   if (search) {
     const pattern = `%${search}%`;
@@ -487,6 +499,7 @@ export async function listOrders(input: { status?: OrderStatus; search?: string;
       order: orders,
       totalUnits: sql<number>`coalesce(sum(${orderItems.quantity}), 0)`,
       lineCount: sql<number>`count(${orderItems.id})`,
+      wholesaleLines: sql<number>`coalesce(sum(case when ${orderItems.priceTier} = 'wholesale' then 1 else 0 end), 0)`,
     })
     .from(orders)
     .leftJoin(orderItems, eq(orderItems.orderId, orders.id))
@@ -494,7 +507,7 @@ export async function listOrders(input: { status?: OrderStatus; search?: string;
     .groupBy(orders.id)
     .orderBy(desc(orders.createdAt))
     .limit(limit);
-  return rows.map(row => ({ ...row.order, totalUnits: Number(row.totalUnits ?? 0), lineCount: Number(row.lineCount ?? 0) }));
+  return rows.map(row => ({ ...row.order, totalUnits: Number(row.totalUnits ?? 0), lineCount: Number(row.lineCount ?? 0), wholesaleLines: Number(row.wholesaleLines ?? 0) }));
 }
 
 export async function getOrder(orderId: number) {

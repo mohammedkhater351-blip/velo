@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CheckCircle2, Minus, Plus, ShoppingBag, Truck } from "lucide-react";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
@@ -16,17 +16,49 @@ export default function Shop() {
   const [error, setError] = useState<string | null>(null);
   const [placed, setPlaced] = useState<{ orderNumber: string; total: number } | null>(null);
 
+  // The shop installs as its own app. While this page is open it points the
+  // manifest, the home-screen icon and the title at the shop, so "Add to Home
+  // Screen" here creates a second icon that opens /shop, not the system.
+  useEffect(() => {
+    const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const appleIcon = document.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]');
+    const appleTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    const before = {
+      manifest: manifest?.getAttribute("href") ?? null,
+      appleIcon: appleIcon?.getAttribute("href") ?? null,
+      appleTitle: appleTitle?.getAttribute("content") ?? null,
+      title: document.title,
+    };
+    manifest?.setAttribute("href", "/manifest-shop.webmanifest");
+    appleIcon?.setAttribute("href", "/icons/shop-180.png");
+    appleTitle?.setAttribute("content", "متجر Premium");
+    document.title = "متجر Premium";
+    return () => {
+      if (before.manifest) manifest?.setAttribute("href", before.manifest);
+      if (before.appleIcon) appleIcon?.setAttribute("href", before.appleIcon);
+      if (before.appleTitle) appleTitle?.setAttribute("content", before.appleTitle);
+      document.title = before.title;
+    };
+  }, []);
+
   const list = products.data?.products ?? [];
   const shippingFee = products.data?.shippingFee ?? 0;
   const currency = products.data?.currency ?? "";
+  const threshold = products.data?.wholesaleThreshold ?? 5;
 
   const lines = useMemo(
     () =>
       list
         .filter(product => (cart[product.sku] ?? 0) > 0)
-        .map(product => ({ ...product, quantity: cart[product.sku], lineTotal: product.price * cart[product.sku] })),
-    [list, cart],
+        .map(product => {
+          const quantity = cart[product.sku];
+          const wholesale = quantity >= threshold;
+          const unitPrice = wholesale ? product.wholesalePrice : product.retailPrice;
+          return { ...product, quantity, unitPrice, priceTier: wholesale ? ("wholesale" as const) : ("retail" as const), lineTotal: unitPrice * quantity };
+        }),
+    [list, cart, threshold],
   );
+  const wholesaleLines = lines.filter(line => line.priceTier === "wholesale");
   const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
   const pieces = lines.reduce((sum, line) => sum + line.quantity, 0);
   const total = subtotal + (pieces ? shippingFee : 0);
@@ -102,8 +134,11 @@ export default function Shop() {
                       <div className="text-sm font-black leading-5">{product.nameAr}</div>
                       <div className="line-clamp-2 text-[11px] leading-4 text-white/65">{product.descriptionAr}</div>
                       <div className="mt-auto flex items-center justify-between gap-2">
-                        <div className="text-base font-black text-[#22c55e]">
-                          {product.price} <span className="text-[11px] font-bold">{currency}</span>
+                        <div>
+                          <div className="text-base font-black text-[#22c55e]">
+                            {product.retailPrice} <span className="text-[11px] font-bold">{currency}</span>
+                          </div>
+                          <div className="text-[10px] font-bold text-white/60">جملة {product.wholesalePrice} {currency} من {threshold} قطع</div>
                         </div>
                         {!product.available ? (
                           <span className="text-[11px] font-bold text-white/60">خلص</span>
@@ -177,6 +212,9 @@ export default function Shop() {
                   <li key={line.sku} className="flex items-center justify-between gap-3 text-sm">
                     <span className="text-white/85">
                       {line.nameAr} <span className="text-white/55">× {line.quantity}</span>
+                      {line.priceTier === "wholesale" && (
+                        <span className="mr-1 inline-flex rounded-full bg-[#22c55e]/20 px-2 py-0.5 text-[10px] font-black text-[#22c55e]">سعر الجملة {line.unitPrice}</span>
+                      )}
                     </span>
                     <span className="font-bold">{line.lineTotal} {currency}</span>
                   </li>
@@ -196,6 +234,11 @@ export default function Shop() {
                   <span>{total} {currency}</span>
                 </div>
               </div>
+              {wholesaleLines.length > 0 && (
+                <p className="mt-3 rounded-xl bg-[#22c55e]/15 px-3 py-2 text-[11px] font-bold text-[#22c55e]">
+                  سعر الجملة مطبّق على {wholesaleLines.length} صنف: {threshold} قطع أو أكتر من نفس المنتج.
+                </p>
+              )}
             </section>
 
             {error && <p className="mt-4 rounded-xl border border-red-300/40 bg-red-500/15 px-4 py-3 text-sm font-bold text-red-100">{error}</p>}
@@ -241,7 +284,10 @@ export default function Shop() {
             </div>
             <div className="flex-1">
               <div className="text-xs font-bold text-white/70">السلة ({pieces})</div>
-              <div className="text-base font-black">{subtotal} {currency}</div>
+              <div className="text-base font-black">
+                {subtotal} {currency}
+                {wholesaleLines.length > 0 && <span className="mr-2 text-[10px] font-black text-[#22c55e]">سعر الجملة مطبّق</span>}
+              </div>
             </div>
             <Button onClick={() => setStage("checkout")} className="h-11 rounded-xl bg-[#22c55e] px-5 font-black text-[#0b0f0d] hover:bg-[#22c55e]/90">
               إتمام الطلب

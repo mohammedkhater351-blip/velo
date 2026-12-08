@@ -41,9 +41,11 @@ const emptyLine: Line = { sku: "", quantity: "1", unitPrice: "0" };
 export default function OrdersView() {
   const utils = trpc.useUtils();
   const stock = trpc.operations.stockReport.useQuery();
+  const priceList = trpc.operations.priceList.useQuery();
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [typeFilter, setTypeFilter] = useState<"all" | "b2c" | "b2b">("all");
   const [search, setSearch] = useState("");
-  const orders = trpc.operations.orders.useQuery({ status: statusFilter === "all" ? undefined : (statusFilter as never), search: search.trim() || undefined, limit: 100 });
+  const orders = trpc.operations.orders.useQuery({ status: statusFilter === "all" ? undefined : (statusFilter as never), orderType: typeFilter === "all" ? undefined : typeFilter, search: search.trim() || undefined, limit: 100 });
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -56,20 +58,40 @@ export default function OrdersView() {
   const [message, setMessage] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const skuOptions = useMemo(
-    () => (stock.data ?? []).map(row => ({ sku: row.item.sku, label: `${row.item.sku} — ${row.item.productName} (${row.item.quantity} on hand)`, productName: row.item.productName, quantity: row.item.quantity })),
-    [stock.data],
+    () =>
+      (stock.data ?? []).map(row => {
+        const entry = priceList.data?.prices?.[row.item.sku];
+        const prices = entry ? ` · retail ${entry.retailPrice} · wholesale ${entry.wholesalePrice} from ${priceList.data?.threshold ?? 5}` : "";
+        return { sku: row.item.sku, label: `${row.item.sku} — ${row.item.productName} (${row.item.quantity} on hand${prices})`, productName: row.item.productName, quantity: row.item.quantity };
+      }),
+    [stock.data, priceList.data],
   );
+
+  // The same rule the server applies, so the total on screen is the total that
+  // gets saved.
+  const threshold = priceList.data?.threshold ?? 5;
+  function tierFor(sku: string, quantity: number) {
+    const entry = priceList.data?.prices?.[sku];
+    if (!entry) return null;
+    return quantity >= threshold
+      ? { unitPrice: entry.wholesalePrice, retailPrice: entry.retailPrice, tier: "wholesale" as const }
+      : { unitPrice: entry.retailPrice, retailPrice: entry.retailPrice, tier: "retail" as const };
+  }
 
   const previewSubtotal = lines.reduce((sum, line) => {
     const quantity = Number(line.quantity) || 0;
-    const price = Number(line.unitPrice) || 0;
-    return sum + quantity * price;
+    const typed = Number(line.unitPrice) || 0;
+    const priced = tierFor(line.sku, quantity);
+    return sum + quantity * (priced?.tier === "wholesale" ? priced.unitPrice : typed);
   }, 0);
   const previewTotal = previewSubtotal + (Number(shippingFee) || 0);
 
   const createOrder = trpc.operations.createOrder.useMutation({
-    onSuccess: result => {
-      setMessage({ kind: "success", text: `Order ${result.orderNumber} created: ${result.items.length} line(s), total ${result.total}. It is now "new" and waiting for a GL.` });
+    onSuccess: (result, variables) => {
+      const created = (variables.orderType ?? "b2c").toUpperCase();
+      const wholesale = (variables.items ?? []).filter(item => tierFor(item.sku, item.quantity)?.tier === "wholesale").length;
+      const wholesaleNote = wholesale ? ` ${wholesale} line(s) at the wholesale price.` : "";
+      setMessage({ kind: "success", text: `Order ${result.orderNumber} created as ${created}: ${result.items.length} line(s), total ${result.total}.${wholesaleNote} It is now "new" and waiting for a GL.` });
       setCustomerName("");
       setCustomerPhone("");
       setAddress("");
@@ -186,23 +208,33 @@ export default function OrdersView() {
                 <Plus className="mr-1 size-3.5" /> Add line
               </Button>
             </div>
-            {lines.map((line, index) => (
-              <div key={index} className="grid gap-2 md:grid-cols-[1fr_110px_130px_auto]">
-                <select value={line.sku} onChange={event => updateLine(index, { sku: event.target.value })} className="h-10 w-full rounded-md border border-white/25 bg-white/15 px-3 text-sm backdrop-blur-xl">
-                  <option value="">Pick a SKU from inventory…</option>
-                  {skuOptions.map(option => (
-                    <option key={option.sku} value={option.sku}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <Input type="number" min="1" value={line.quantity} onChange={event => updateLine(index, { quantity: event.target.value })} aria-label="Quantity" />
-                <Input type="number" min="0" value={line.unitPrice} onChange={event => updateLine(index, { unitPrice: event.target.value })} aria-label="Unit price" />
-                <Button type="button" variant="outline" className="h-10 rounded-lg" onClick={() => setLines(current => (current.length === 1 ? [{ ...emptyLine }] : current.filter((_, position) => position !== index)))} aria-label="Remove line">
-                  <Trash2 className="size-4" />
-                </Button>
-              </div>
-            ))}
+            {lines.map((line, index) => {
+              const priced = tierFor(line.sku, Math.trunc(Number(line.quantity) || 0));
+              return (
+                <div key={index} className="space-y-1">
+                  <div className="grid gap-2 md:grid-cols-[1fr_110px_130px_auto]">
+                    <select value={line.sku} onChange={event => updateLine(index, { sku: event.target.value })} className="h-10 w-full rounded-md border border-white/25 bg-white/15 px-3 text-sm backdrop-blur-xl">
+                      <option value="">Pick a SKU from inventory…</option>
+                      {skuOptions.map(option => (
+                        <option key={option.sku} value={option.sku}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    <Input type="number" min="1" value={line.quantity} onChange={event => updateLine(index, { quantity: event.target.value })} aria-label="Quantity" />
+                    <Input type="number" min="0" value={line.unitPrice} onChange={event => updateLine(index, { unitPrice: event.target.value })} aria-label="Unit price" />
+                    <Button type="button" variant="outline" className="h-10 rounded-lg" onClick={() => setLines(current => (current.length === 1 ? [{ ...emptyLine }] : current.filter((_, position) => position !== index)))} aria-label="Remove line">
+                      <Trash2 className="size-4" />
+                    </Button>
+                  </div>
+                  {priced?.tier === "wholesale" && (
+                    <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800">
+                      Wholesale price applies: {threshold}+ pieces of {line.sku.trim()} are charged {priced.unitPrice} each instead of {priced.retailPrice}. This line totals {Math.trunc(Number(line.quantity) || 0) * priced.unitPrice}.
+                    </p>
+                  )}
+                </div>
+              );
+            })}
             <p className="text-xs text-slate-300">Quantity, then unit price. The SKU list comes from inventory, so every line points at a real item.</p>
           </div>
 
@@ -234,6 +266,11 @@ export default function OrdersView() {
                 </option>
               ))}
             </select>
+            <select value={typeFilter} onChange={event => setTypeFilter(event.target.value as "all" | "b2c" | "b2b")} className="h-9 rounded-lg border border-white/25 bg-white/15 px-3 text-xs font-bold backdrop-blur-xl">
+              <option value="all">All types</option>
+              <option value="b2c">B2C — a customer</option>
+              <option value="b2b">B2B — a business client</option>
+            </select>
           </div>
         </div>
 
@@ -243,10 +280,11 @@ export default function OrdersView() {
           </div>
         ) : orders.data?.length ? (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] text-left text-sm">
+            <table className="w-full min-w-[920px] text-left text-sm">
               <thead>
                 <tr className="border-b text-[11px] uppercase tracking-wider text-slate-300">
                   <th className="pb-3">Order</th>
+                  <th className="pb-3">Type</th>
                   <th className="pb-3">Customer</th>
                   <th className="pb-3">City</th>
                   <th className="pb-3">Pieces</th>
@@ -264,12 +302,22 @@ export default function OrdersView() {
                     <tr key={order.id} className="border-b last:border-0">
                       <td className="py-4 font-mono font-bold">{order.orderNumber}</td>
                       <td className="py-4">
+                        <span className={`inline-flex rounded-full px-2.5 py-1 text-[11px] font-black ${order.orderType === "b2b" ? "bg-blue-50 text-blue-700" : "bg-emerald-50 text-emerald-700"}`}>{order.orderType === "b2b" ? "B2B" : "B2C"}</span>
+                      </td>
+                      <td className="py-4">
                         <div className="font-bold">{order.customerName}</div>
                         <div className="font-mono text-xs text-slate-300">{order.customerPhone}</div>
                       </td>
                       <td className="py-4">{order.city}</td>
                       <td className="py-4">{order.totalUnits}</td>
-                      <td className="py-4 font-mono">{order.total}</td>
+                      <td className="py-4 font-mono">
+                        {order.total}
+                        {order.wholesaleLines > 0 && (
+                          <div className="mt-1">
+                            <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-800">wholesale price</span>
+                          </div>
+                        )}
+                      </td>
                       <td className="py-4 text-xs">{paymentLabels[order.paymentMethod] ?? order.paymentMethod}</td>
                       <td className="py-4">
                         <StatusBadge value={order.status} />

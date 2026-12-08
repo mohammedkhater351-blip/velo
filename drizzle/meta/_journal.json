@@ -92,6 +92,13 @@
       "when": 1796680158979,
       "tag": "0012_order_counters",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "5",
+      "when": 1796735200772,
+      "tag": "0013_order_item_price_tier",
+      "breakpoints": true
     }
   ]
 }

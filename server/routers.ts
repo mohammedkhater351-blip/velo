@@ -8,6 +8,7 @@ import * as collaboration from "./collaboration";
 import * as systemFeatures from "./systemFeatures";
 import * as cycleCount from "./cycleCount";
 import { createInternalUser, resetInternalPassword } from "./internalAuth";
+import { PRICE_LIST, WHOLESALE_SCOPE, WHOLESALE_THRESHOLD } from "./catalog";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { getClientIp, getUserAgent } from "./_core/security";
 import { systemRouter } from "./_core/systemRouter";
@@ -142,11 +143,15 @@ export const appRouter = router({
     closeOrder: staffProcedure
       .input(z.object({ glId: z.number().int().positive(), orderId: z.number().int().positive() }))
       .mutation(({ ctx, input }) => operations.closeOrder({ ...input, performedBy: ctx.user.id })),
+    // The price list the intake needs to show the wholesale price before the
+    // order is created. Prices themselves are applied on the server.
+    priceList: staffProcedure.query(() => ({ threshold: WHOLESALE_THRESHOLD, scope: WHOLESALE_SCOPE, prices: PRICE_LIST })),
     orders: staffProcedure
       .input(
         z
           .object({
             status: orderStatusEnum.optional(),
+            orderType: z.enum(["b2c", "b2b"]).optional(),
             search: z.string().trim().max(120).optional(),
             limit: z.number().int().min(1).max(500).optional(),
           })

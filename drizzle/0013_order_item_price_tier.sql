@@ -1,0 +1,1 @@
+ALTER TABLE `order_items` ADD `priceTier` enum('retail','wholesale') DEFAULT 'retail' NOT NULL;

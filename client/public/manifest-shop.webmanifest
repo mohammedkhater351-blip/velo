@@ -1,0 +1,18 @@
+{
+  "name": "متجر Premium",
+  "short_name": "المتجر",
+  "description": "إكسسوارات الموبايل — الدفع عند الاستلام.",
+  "lang": "ar",
+  "dir": "rtl",
+  "id": "/shop",
+  "start_url": "/shop",
+  "scope": "/shop",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#081825",
+  "theme_color": "#0b0f0d",
+  "icons": [
+    { "src": "/icons/shop-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/shop-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

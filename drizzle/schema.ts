@@ -146,6 +146,9 @@ export const orderItems = mysqlTable(
     productSpecifications: text("productSpecifications"),
     quantity: int("quantity").notNull(),
     unitPrice: int("unitPrice").notNull(),
+    // Which price list tier this line was charged at. "wholesale" means the line
+    // reached the wholesale threshold and the wholesale price was used.
+    priceTier: mysqlEnum("priceTier", ["retail", "wholesale"]).default("retail").notNull(),
     lineTotal: int("lineTotal").notNull(),
     productImageUrl: varchar("productImageUrl", { length: 1024 }),
   },
