@@ -2,6 +2,7 @@ import { COOKIE_NAME } from "@shared/const";
 import { z } from "zod";
 import * as db from "./db";
 import * as operations from "./operations";
+import * as shop from "./shop";
 import * as inbound from "./inbound";
 import * as collaboration from "./collaboration";
 import * as systemFeatures from "./systemFeatures";
@@ -244,6 +245,28 @@ export const appRouter = router({
     resetPassword: leaderProcedure
       .input(z.object({ username: z.string().trim().min(3).max(80) }))
       .mutation(({ ctx, input }) => resetInternalPassword({ ...input, actorUserId: ctx.user.id })),
+  }),
+
+  // The customer-facing shop. Public on purpose: a shopper is not a staff
+  // user and never signs in. It only reads the catalogue and hands a cart to
+  // operations.createOrder, so a shop order is the same order the intake makes.
+  shop: router({
+    products: publicProcedure.query(() => shop.listShopProducts()),
+    checkout: publicProcedure
+      .input(
+        z.object({
+          customerName: z.string().trim().min(1).max(255),
+          customerPhone: z.string().trim().min(3).max(40),
+          city: z.string().trim().min(1).max(120),
+          address: z.string().trim().min(1).max(2000),
+          note: z.string().trim().max(500).optional(),
+          items: z
+            .array(z.object({ sku: z.string().trim().min(1).max(100), quantity: z.number().int().min(1).max(50) }))
+            .min(1)
+            .max(20),
+        }),
+      )
+      .mutation(({ input }) => shop.placeShopOrder(input)),
   }),
 
   // Orders and report procedures can be added here and protected with

@@ -29,6 +29,9 @@ const PRODUCTS = [
   { sku: "DEMO-ACC-004", productName: "Demo Power Bank 10000mAh", quantity: 18, location: "A-01-02", price: 650 },
   { sku: "DEMO-ACC-005", productName: "Demo Screen Protector", quantity: 120, location: "B-02-01", price: 40 },
   { sku: "DEMO-ACC-006", productName: "Demo Phone Stand", quantity: 35, location: "B-02-01", price: 120 },
+  { sku: "DEMO-ACC-007", productName: "Demo Fast Charger 20W", quantity: 45, location: "A-01-01", price: 350 },
+  { sku: "DEMO-ACC-008", productName: "Demo Wired Earphones", quantity: 70, location: "B-02-01", price: 180 },
+  { sku: "DEMO-ACC-009", productName: "Demo Bluetooth Headphones", quantity: 22, location: "A-01-02", price: 1250 },
 ];
 
 async function ensureFirstLogin(database: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
