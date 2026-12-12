@@ -3,10 +3,6 @@ import type { Express, NextFunction, Request, Response } from "express";
 const buckets = new Map<string, { count: number; resetAt: number }>();
 
 export function getClientIp(req: Request): string {
-  const forwarded = typeof req.header === "function"
-    ? req.header("x-forwarded-for")
-    : (req.headers?.["x-forwarded-for"] as string | undefined);
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
   return req.ip || "unknown";
 }
 
@@ -64,7 +60,7 @@ export function rateLimit(options: {
 }
 
 function expectedHost(req: Request): string {
-  return req.header("x-forwarded-host")?.split(",")[0]?.trim() || req.get("host") || "";
+  return req.get("host") || "";
 }
 
 export function requireSameOrigin(req: Request, res: Response, next: NextFunction) {

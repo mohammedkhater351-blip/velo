@@ -1,24 +1,11 @@
-// Demo data for a first run.
-//
-// Everything here is obviously fake: SKUs start with DEMO-, the customer is
-// "Demo Customer", and the prices are round numbers. It exists so the screens
-// have something in them on the first day, and so one order can be walked
-// through the warehouse end to end.
-//
-//   pnpm seed
-//
-// It is safe to run twice: the demo products and the test order are only added
-// when inventory is empty (pass --force to add them again), and the first login
-// is only created when no login exists at all.
-
 import "dotenv/config";
 import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { eq, sql } from "drizzle-orm";
-import { internalCredentials, inventoryItems, stockLocations, stockMovements } from "../drizzle/schema";
+import { internalCredentials, inventoryItems, stockLocations, stockMovements, systemSettings } from "../drizzle/schema";
 import { getDb } from "./db";
 import { createInternalUser } from "./internalAuth";
-import { createOrder } from "./operations";
+import { writeOrder } from "./operations";
 
 const LOCATIONS = ["A-01-01", "A-01-02", "B-02-01"];
 
@@ -34,89 +21,58 @@ const PRODUCTS = [
   { sku: "DEMO-ACC-009", productName: "Demo Bluetooth Headphones", quantity: 22, location: "A-01-02", price: 1250 },
 ];
 
-async function ensureFirstLogin(database: NonNullable<Awaited<ReturnType<typeof getDb>>>) {
-  // A brand new database has no login at all: the only way to create a user is
-  // the Create User screen, which needs a signed-in leader. So the first run
-  // creates one and writes the password next to the app.
-  const rows = await database.select({ count: sql<number>`count(*)` }).from(internalCredentials);
-  if (Number(rows[0]?.count ?? 0) > 0) return;
-  // On a hosted instance nobody can read demo-login.txt, so allow a fixed
-  // password to come from the environment instead.
-  const password = process.env.DEMO_LEADER_PASSWORD?.trim() || `Velo-${randomBytes(6).toString("base64url")}`;
-  await createInternalUser({ username: "leader", name: "Demo Leader", role: "leader", password });
-  writeFileSync("demo-login.txt", `username: leader\npassword: ${password}\n\nDemo login created by "pnpm seed". There is no password-change screen yet.\n`);
-  console.log(`First login created: username "leader", password "${password}" (also written to demo-login.txt).`);
-}
+const SEED_KEY = "velo.demo_seed.v1";
 
-async function main() {
-  const force = process.argv.includes("--force");
+export async function runSeed({ force = false, hosted = false } = {}) {
   const database = await getDb();
-  if (!database) throw new Error("DATABASE_URL is not set or the database is not reachable");
+  if (!database) throw new Error("DATABASE_URL is required.");
 
-  await ensureFirstLogin(database);
-
-  const existing = await database.select({ count: sql<number>`count(*)` }).from(inventoryItems);
-  if (Number(existing[0]?.count ?? 0) > 0 && !force) {
-    console.log(`Inventory already holds ${existing[0]?.count} items. Skipping demo products and the test order. Use --force to add them again.`);
-    return;
+  const accounts = await database.select({ id: internalCredentials.id }).from(internalCredentials).limit(1);
+  if (!accounts.length) {
+    const configured = process.env.DEMO_LEADER_PASSWORD?.trim();
+    if (hosted && (!configured || configured.length < 12)) {
+      throw new Error("Set DEMO_LEADER_PASSWORD to at least 12 characters before first startup.");
+    }
+    const password = configured || `Velo-${randomBytes(12).toString("base64url")}`;
+    if (!configured) writeFileSync("demo-login.txt", `username: leader\npassword: ${password}\n`, { mode: 0o600 });
+    await createInternalUser({ username: "leader", name: "Demo Leader", role: "leader", password });
+    console.log(configured ? 'Created first login: "leader".' : 'Created first login: "leader". See local demo-login.txt.');
   }
 
-  const locationIds = new Map<string, number>();
-  for (const code of LOCATIONS) {
-    await database.insert(stockLocations).values({ code, locationType: "stock", active: 1 }).onDuplicateKeyUpdate({ set: { active: 1 } });
-    const rows = await database.select().from(stockLocations).where(eq(stockLocations.code, code)).limit(1);
-    if (rows[0]) locationIds.set(code, rows[0].id);
-  }
-  console.log(`Stock locations ready: ${LOCATIONS.join(", ")}`);
+  return database.transaction(async tx => {
+    // The marker, stock and sample order commit together. Existing stock is
+    // never overwritten on an unattended boot, even if later emptied.
+    const [marker] = await tx.select().from(systemSettings).where(eq(systemSettings.settingKey, SEED_KEY)).limit(1);
+    if (marker && !force) return "already seeded";
+    const [existing] = await tx.select({ count: sql<number>`count(*)` }).from(inventoryItems);
+    const skip = Number(existing?.count ?? 0) > 0 && !force;
+    if (!marker) await tx.insert(systemSettings).values({ settingKey: SEED_KEY, settingValue: skip ? "existing stock" : "seeded" });
+    if (skip) return "kept existing stock";
 
-  for (const product of PRODUCTS) {
-    const locationId = locationIds.get(product.location) ?? null;
-    await database
-      .insert(inventoryItems)
-      .values({
-        sku: product.sku,
-        ozil: `${product.sku}-OZ`,
-        barcode: `${product.sku}-BAR`,
-        productName: product.productName,
-        stockLocationId: locationId,
-        quantity: product.quantity,
-        receivedQuantity: product.quantity,
-        currentState: "available",
-      })
-      .onDuplicateKeyUpdate({ set: { productName: product.productName, stockLocationId: locationId } });
-    await database.insert(stockMovements).values({
-      itemCode: product.sku,
-      movementType: "receive",
-      toLocationCode: product.location,
-      quantity: product.quantity,
-      referenceType: "seed",
-      referenceId: "demo-data",
-      reason: "demo seed",
+    const locationIds = new Map<string, number>();
+    for (const code of LOCATIONS) {
+      await tx.insert(stockLocations).values({ code, locationType: "stock", active: 1 }).onDuplicateKeyUpdate({ set: { active: 1 } });
+      const [row] = await tx.select().from(stockLocations).where(eq(stockLocations.code, code)).limit(1);
+      if (!row) throw new Error("Demo stock location was not created.");
+      locationIds.set(code, row.id);
+    }
+    for (const product of PRODUCTS) {
+      const [existingItem] = await tx.select({ id: inventoryItems.id }).from(inventoryItems).where(eq(inventoryItems.sku, product.sku)).limit(1);
+      if (existingItem) continue;
+      await tx.insert(inventoryItems).values({
+        sku: product.sku, ozil: `${product.sku}-OZ`, barcode: `${product.sku}-BAR`, productName: product.productName,
+        stockLocationId: locationIds.get(product.location), quantity: product.quantity, receivedQuantity: product.quantity, currentState: "available",
+      });
+      await tx.insert(stockMovements).values({
+        itemCode: product.sku, movementType: "receive", toLocationCode: product.location, quantity: product.quantity,
+        referenceType: "seed", referenceId: "demo-data", reason: "demo seed",
+      });
+    }
+    await writeOrder(tx, {
+      customerName: "Demo Customer (test order)", customerPhone: "01000000000",
+      address: "12 Demo Street, Demo Building, floor 3", city: "Cairo", orderType: "b2c", paymentMethod: "cod", shippingFee: 50,
+      items: [{ sku: "DEMO-ACC-001", quantity: 2, unitPrice: 150 }, { sku: "DEMO-ACC-003", quantity: 1, unitPrice: 900 }],
     });
-  }
-  console.log(`${PRODUCTS.length} demo products in stock.`);
-
-  const order = await createOrder({
-    customerName: "Demo Customer (test order)",
-    customerPhone: "01000000000",
-    address: "12 Demo Street, Demo Building, floor 3",
-    city: "Cairo",
-    orderType: "b2c",
-    paymentMethod: "cod",
-    shippingFee: 50,
-    items: [
-      { sku: "DEMO-ACC-001", quantity: 2, unitPrice: 150 },
-      { sku: "DEMO-ACC-003", quantity: 1, unitPrice: 900 },
-    ],
+    return "added demo inventory and an order";
   });
-
-  console.log(`Test order ${order.orderNumber} created: subtotal ${order.subtotal}, shipping ${order.shippingFee}, total ${order.total}. Status: new.`);
-  console.log("Next: open the app, go to Work Order, press Create GL, then pick, sort and close the order to see stock leave.");
 }
-
-main()
-  .then(() => process.exit(0))
-  .catch(error => {
-    console.error("Seed failed:", error instanceof Error ? error.message : error);
-    process.exit(1);
-  });

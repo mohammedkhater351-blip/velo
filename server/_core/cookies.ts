@@ -5,10 +5,7 @@ import type { CookieOptions, Request } from "express";
 // `secure: true` and `sameSite: "none"` are silently dropped by browsers on
 // http://, which looks like "login does nothing". So follow the request scheme.
 export function getSessionCookieOptions(req: Request): CookieOptions {
-  const forwarded = req.headers["x-forwarded-proto"];
-  const header = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  const proto = header?.split(",")[0]?.trim() || req.protocol;
-  const secure = proto === "https";
+  const secure = req.protocol === "https";
   return {
     httpOnly: true,
     path: "/",

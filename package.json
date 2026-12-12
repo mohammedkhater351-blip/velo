@@ -5,16 +5,22 @@
   "license": "MIT",
   "scripts": {
     "dev": "NODE_ENV=development tsx watch server/_core/index.ts",
-    "build": "vite build && esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
-    "start": "NODE_ENV=production node dist/index.js",
+    "build": "vite build && npm run build:server && npm run build:boot",
+    "build:server": "esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
+    "build:boot": "esbuild server/boot.ts --platform=node --packages=external --bundle --format=esm --outdir=dist",
+    "start": "node dist/boot.js",
+    "start:server": "node dist/index.js",
     "check": "tsc --noEmit",
     "format": "prettier --write .",
     "test": "vitest run",
     "db:push": "drizzle-kit generate && drizzle-kit migrate",
     "db:migrate": "drizzle-kit migrate",
-    "seed": "tsx server/seed.ts",
+    "seed": "tsx server/seed-cli.ts",
     "dev:static": "vite --host 0.0.0.0 --port ${PORT:-3000} --strictPort",
     "build:static": "vite build"
+  },
+  "engines": {
+    "node": "22.x"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.693.0",

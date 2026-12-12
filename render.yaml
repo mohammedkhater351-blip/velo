@@ -12,19 +12,19 @@ services:
     branch: main
     healthCheckPath: /api/health
     buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
-    startCommand: pnpm db:migrate && pnpm seed && node dist/index.js
-    autoDeploy: true
+    startCommand: node dist/boot.js
+    autoDeployTrigger: commit
     envVars:
       - key: NODE_VERSION
         value: "22"
       - key: NODE_ENV
         value: production
-      # From the TiDB Cloud connect dialog. Keep the ?ssl=... part.
+      # See DEPLOY.md. TLS with certificate verification is automatic.
       - key: DATABASE_URL
         sync: false
       # Signs the login cookie. Render generates it once and keeps it.
       - key: APP_SECRET
         generateValue: true
-      # The password of the first "leader" login that pnpm seed creates.
+      # The password of the first "leader" login created at startup.
       - key: DEMO_LEADER_PASSWORD
         sync: false

@@ -3,8 +3,8 @@ import { eq } from "drizzle-orm";
 import { parse as parseCookieHeader } from "cookie";
 import type { Request, Response } from "express";
 import { INTERNAL_COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
-import { internalCredentials, users } from "../drizzle/schema";
-import { createAuthSession, createAuditLog, getDb, getUserByOpenId, revokeAuthSession } from "./db";
+import { auditLogs, internalCredentials, users } from "../drizzle/schema";
+import { createAuthSession, createAuditLog, getDb, revokeAuthSession } from "./db";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { ENV } from "./_core/env";
 import { sdk } from "./_core/sdk";
@@ -45,13 +45,16 @@ export async function createInternalUser(input: { username: string; name: string
   if (!/^[a-z0-9._-]{3,80}$/.test(username)) throw new Error("Username must use letters, numbers, dot, dash or underscore");
   if (input.password.length < 10) throw new Error("Password must be at least 10 characters");
   const openId = `internal:${username}`;
-  const existing = await getUserByOpenId(openId);
-  if (existing) throw new Error("Username already exists");
-  const [userResult] = await database.insert(users).values({ openId, name: input.name.trim(), email: input.email?.trim() || null, userLabel: input.userLabel?.trim() || null, loginMethod: "internal", role: input.role });
-  const userId = Number(userResult.insertId);
-  await database.insert(internalCredentials).values({ userId, username, passwordHash: await hashPassword(input.password), mustChangePassword: 0, active: 1 });
-  await createAuditLog({ actorUserId: input.actorUserId ?? null, action: "user.create_internal", entityType: "user", entityId: String(userId), outcome: "success", details: JSON.stringify({ username, role: input.role }) });
-  return { userId, username, role: input.role };
+  const passwordHash = await hashPassword(input.password);
+  return database.transaction(async tx => {
+    const existing = await tx.select({ id: users.id }).from(users).where(eq(users.openId, openId)).limit(1);
+    if (existing.length) throw new Error("Username already exists");
+    const [userResult] = await tx.insert(users).values({ openId, name: input.name.trim(), email: input.email?.trim() || null, userLabel: input.userLabel?.trim() || null, loginMethod: "internal", role: input.role });
+    const userId = Number(userResult.insertId);
+    await tx.insert(internalCredentials).values({ userId, username, passwordHash, mustChangePassword: 0, active: 1 });
+    await tx.insert(auditLogs).values({ actorUserId: input.actorUserId ?? null, action: "user.create_internal", entityType: "user", entityId: String(userId), outcome: "success", details: JSON.stringify({ username, role: input.role }) });
+    return { userId, username, role: input.role };
+  });
 }
 
 export async function resetInternalPassword(input: { username: string; actorUserId: number }) {

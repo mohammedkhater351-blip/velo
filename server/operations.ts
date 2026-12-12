@@ -390,6 +390,12 @@ export type CreateOrderInput = {
 export async function createOrder(input: CreateOrderInput) {
   const database = await getDb();
   if (!database) throw new Error("Database is not available");
+  return database.transaction(tx => writeOrder(tx, input));
+}
+
+// Also used by the first-run seed so its demo order and seed marker commit together.
+type OrderTransaction = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>["transaction"]>[0]>[0];
+export async function writeOrder(tx: OrderTransaction, input: CreateOrderInput) {
   const customerName = input.customerName.trim();
   const customerPhone = input.customerPhone.trim();
   const address = input.address.trim();
@@ -403,63 +409,61 @@ export async function createOrder(input: CreateOrderInput) {
   const shippingFee = Math.trunc(input.shippingFee ?? 0);
   if (!Number.isInteger(shippingFee) || shippingFee < 0) throw new Error("Shipping fee must be zero or more");
 
-  return database.transaction(async tx => {
-    const lines: { sku: string; productName: string; quantity: number; unitPrice: number; priceTier: PriceTier; lineTotal: number }[] = [];
-    const seen = new Set<string>();
-    // Pieces of each SKU across the whole order. Only consulted when
-    // WHOLESALE_SCOPE is "cart"; with the "line" rule it is ignored.
-    const quantityBySku = new Map<string, number>();
-    for (const raw of input.items) {
-      const sku = raw.sku.trim();
-      quantityBySku.set(sku, (quantityBySku.get(sku) ?? 0) + Math.max(Math.trunc(Number(raw.quantity) || 0), 0));
-    }
-    for (const raw of input.items) {
-      const sku = raw.sku.trim();
-      if (!sku) throw new Error("Every line needs a SKU");
-      if (seen.has(sku)) throw new Error(`SKU ${sku} is listed twice; put it on one line`);
-      seen.add(sku);
-      const quantity = Math.trunc(raw.quantity);
-      if (!Number.isInteger(quantity) || quantity < 1) throw new Error(`Quantity for ${sku} must be a whole number of at least 1`);
-      const unitPrice = Math.trunc(raw.unitPrice);
-      if (!Number.isInteger(unitPrice) || unitPrice < 0) throw new Error(`Unit price for ${sku} must be zero or more`);
-      const found = await tx.select().from(inventoryItems).where(eq(inventoryItems.sku, sku)).limit(1);
-      if (!found[0]) throw new Error(`SKU ${sku} is not in inventory`);
-      // The price list has the last word: a line that reaches the wholesale
-      // threshold is charged the wholesale price, whoever sent what.
-      const priced =
-        input.applyWholesale === false
-          ? { unitPrice, priceTier: "retail" as PriceTier, priceReason: "retail" as PriceReason }
-          : priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku), orderType: input.orderType });
-      lines.push({ sku, productName: found[0].productName, quantity, unitPrice: priced.unitPrice, priceTier: priced.priceTier, lineTotal: quantity * priced.unitPrice });
-    }
-    const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
-    const total = subtotal + shippingFee;
-    const orderNumber = await nextOrderNumber(tx);
-    const [inserted] = await tx.insert(orders).values({
-      orderNumber,
-      customerName,
-      customerPhone,
-      address,
-      city,
-      orderType: input.orderType ?? "b2c",
-      subtotal,
-      shippingFee,
-      total,
-      paymentMethod: input.paymentMethod,
-      status: "new",
-    });
-    const orderId = Number(inserted.insertId);
-    await tx.insert(orderItems).values(lines.map(line => ({ orderId, ...line })));
-    await tx.insert(auditLogs).values({
-      actorUserId: input.createdBy ?? null,
-      action: "order.create",
-      entityType: "order",
-      entityId: orderNumber,
-      outcome: "success",
-      details: JSON.stringify({ orderId, subtotal, shippingFee, total, lines: lines.length, wholesaleLines: lines.filter(line => line.priceTier === "wholesale").length }),
-    });
-    return { orderId, orderNumber, subtotal, shippingFee, total, items: lines } as const;
+  const lines: { sku: string; productName: string; quantity: number; unitPrice: number; priceTier: PriceTier; lineTotal: number }[] = [];
+  const seen = new Set<string>();
+  // Pieces of each SKU across the whole order. Only consulted when
+  // WHOLESALE_SCOPE is "cart"; with the "line" rule it is ignored.
+  const quantityBySku = new Map<string, number>();
+  for (const raw of input.items) {
+    const sku = raw.sku.trim();
+    quantityBySku.set(sku, (quantityBySku.get(sku) ?? 0) + Math.max(Math.trunc(Number(raw.quantity) || 0), 0));
+  }
+  for (const raw of input.items) {
+    const sku = raw.sku.trim();
+    if (!sku) throw new Error("Every line needs a SKU");
+    if (seen.has(sku)) throw new Error(`SKU ${sku} is listed twice; put it on one line`);
+    seen.add(sku);
+    const quantity = Math.trunc(raw.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1) throw new Error(`Quantity for ${sku} must be a whole number of at least 1`);
+    const unitPrice = Math.trunc(raw.unitPrice);
+    if (!Number.isInteger(unitPrice) || unitPrice < 0) throw new Error(`Unit price for ${sku} must be zero or more`);
+    const found = await tx.select().from(inventoryItems).where(eq(inventoryItems.sku, sku)).limit(1);
+    if (!found[0]) throw new Error(`SKU ${sku} is not in inventory`);
+    // The price list has the last word: a line that reaches the wholesale
+    // threshold is charged the wholesale price, whoever sent what.
+    const priced =
+      input.applyWholesale === false
+        ? { unitPrice, priceTier: "retail" as PriceTier, priceReason: "retail" as PriceReason }
+        : priceForLine({ sku, quantity, unitPrice, productQuantity: quantityBySku.get(sku), orderType: input.orderType });
+    lines.push({ sku, productName: found[0].productName, quantity, unitPrice: priced.unitPrice, priceTier: priced.priceTier, lineTotal: quantity * priced.unitPrice });
+  }
+  const subtotal = lines.reduce((sum, line) => sum + line.lineTotal, 0);
+  const total = subtotal + shippingFee;
+  const orderNumber = await nextOrderNumber(tx);
+  const [inserted] = await tx.insert(orders).values({
+    orderNumber,
+    customerName,
+    customerPhone,
+    address,
+    city,
+    orderType: input.orderType ?? "b2c",
+    subtotal,
+    shippingFee,
+    total,
+    paymentMethod: input.paymentMethod,
+    status: "new",
   });
+  const orderId = Number(inserted.insertId);
+  await tx.insert(orderItems).values(lines.map(line => ({ orderId, ...line })));
+  await tx.insert(auditLogs).values({
+    actorUserId: input.createdBy ?? null,
+    action: "order.create",
+    entityType: "order",
+    entityId: orderNumber,
+    outcome: "success",
+    details: JSON.stringify({ orderId, subtotal, shippingFee, total, lines: lines.length, wholesaleLines: lines.filter(line => line.priceTier === "wholesale").length }),
+  });
+  return { orderId, orderNumber, subtotal, shippingFee, total, items: lines } as const;
 }
 
 export async function setOrderStatus(input: { orderId: number; status: OrderStatus; actorUserId?: number | null }) {

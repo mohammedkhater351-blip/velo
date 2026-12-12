@@ -30,7 +30,11 @@ const redirectToLoginIfUnauthorized = (error: unknown) => {
 
   if (!isUnauthorized) return;
 
-  startLogin();
+  if (window.__MANUS_CONFIG__?.oauthPortalUrl && window.__MANUS_CONFIG__?.projectId) {
+    startLogin();
+  } else if (window.location.pathname === "/") {
+    void queryClient.invalidateQueries({ queryKey: [["auth", "me"]] });
+  }
 };
 
 queryClient.getQueryCache().subscribe(event => {

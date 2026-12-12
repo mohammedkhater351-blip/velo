@@ -59,13 +59,11 @@ Run these in the project folder, in order. The first one takes a few minutes.
 
 ```
 pnpm install
-pnpm db:migrate
-pnpm seed
 pnpm build
 pnpm start
 ```
 
-`pnpm seed` prints the first login and also writes it to `demo-login.txt`:
+`pnpm start` runs migrations and seeds the database before it starts listening. On the first local run, if you did not set `DEMO_LEADER_PASSWORD`, it writes the first login to `demo-login.txt`:
 
 ```
 username: leader

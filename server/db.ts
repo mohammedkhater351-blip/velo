@@ -1,21 +1,93 @@
 import { and, desc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
+import { createPool, type Pool, type PoolConnection, type PoolOptions } from "mysql2/promise";
 import { auditLogs, authSessions, InsertAuditLog, InsertAuthSession, InsertOrder, InsertOrderItem, InsertUser, orderItems, orders, users } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
-let _db: ReturnType<typeof drizzle> | null = null;
+export function buildPoolOptions(rawUrl: string, env: NodeJS.ProcessEnv = process.env): PoolOptions {
+  let url: URL;
+  try { url = new URL(rawUrl); } catch { throw new Error("Set DATABASE_URL to a valid MySQL URL."); }
+  if (url.protocol !== "mysql:" || !url.hostname || !url.username || url.hash) {
+    throw new Error("Use mysql://USER:PASSWORD@HOST:PORT/DATABASE and URL-encode the credentials.");
+  }
+  const database = decodeURIComponent(url.pathname.slice(1));
+  if (!database || database.includes("/")) throw new Error("Add the database name to DATABASE_URL, for example /velo.");
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const local = ["localhost", "127.0.0.1", "::1"].includes(host);
+  const hosted = env.RENDER === "true" || /(?:^|\.)tidbcloud\.com\.?$/.test(host);
+  const ssl = hosted || (!local && env.DB_SSL !== "off") || url.searchParams.has("ssl");
+  return {
+    host, port: Number(url.port || 3306), database,
+    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
+    ssl: ssl ? { rejectUnauthorized: true, verifyIdentity: true, minVersion: "TLSv1.2" } : undefined,
+    waitForConnections: true, connectionLimit: 5, maxIdle: 2, idleTimeout: 30_000,
+    enableKeepAlive: true, keepAliveInitialDelay: 10_000, connectTimeout: 8_000,
+    multipleStatements: false,
+  };
+}
 
-// Lazily create the drizzle instance so local tooling can run without a DB.
-export async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
+export function errorCode(error: unknown): string {
+  if (!error || typeof error !== "object") return "";
+  const { code, cause } = error as { code?: unknown; cause?: unknown };
+  return typeof code === "string" ? code : cause && cause !== error ? errorCode(cause) : "";
+}
+
+// Only retry while acquiring/checking a socket. A dropped response to a write
+// does not mean the write failed, so never replay a SQL statement or transaction.
+export async function acquireHealthyConnection(pool: Pick<Pool, "getConnection">): Promise<PoolConnection> {
+  for (let attempt = 0;; attempt++) {
+    let connection: PoolConnection | undefined;
     try {
-      _db = drizzle(process.env.DATABASE_URL);
+      connection = await pool.getConnection();
+      await connection.ping();
+      return connection;
     } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
-      _db = null;
+      connection?.destroy();
+      if (attempt >= 1 || !["PROTOCOL_CONNECTION_LOST", "ECONNRESET"].includes(errorCode(error))) throw error;
     }
   }
-  return _db;
+}
+
+function resilientPool(pool: Pool): Pool {
+  const getConnection = () => acquireHealthyConnection(pool);
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property === "getConnection") return getConnection;
+      if (property === "query" || property === "execute") {
+        return async (...args: unknown[]) => {
+          const connection = await getConnection();
+          try {
+            return await Reflect.apply(connection[property], connection, args);
+          } finally {
+            connection.release();
+          }
+        };
+      }
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+let pool: Pool | undefined;
+let db: ReturnType<typeof drizzle<Record<string, never>, Pool>> | undefined;
+
+export function requirePool(): Pool {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is required.");
+  return pool ??= resilientPool(createPool(buildPoolOptions(url)));
+}
+
+export async function getDb() {
+  if (!process.env.DATABASE_URL) return null;
+  return db ??= drizzle<Record<string, never>, Pool>(requirePool());
+}
+
+export async function closeDb() {
+  const current = pool;
+  pool = undefined;
+  db = undefined;
+  await current?.end();
 }
 
 export async function upsertUser(user: InsertUser): Promise<void> {

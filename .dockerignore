@@ -5,3 +5,7 @@ dist
 .env.*
 .manus-logs
 *.manus-starter-*
+
+.app-secret
+demo-login.txt
+uploads/
